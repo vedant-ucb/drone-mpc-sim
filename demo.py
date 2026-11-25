@@ -40,43 +40,77 @@ def run(plant, steps=200, on_step=None, history=None):
     return [sqrt(e / n) for e in squared_errors], peak
 
 
+BACKENDS = ['vertical', 'mujoco', 'skydio', 'rotorpy', 'pybullet']
+
+
+def make_plant(args, gui=False):
+    if args.backend == 'mujoco':
+        from simulators.mujoco_vertical import MujocoVertical
+        return MujocoVertical()
+    if args.backend == 'skydio':
+        from simulators.skydio_x2 import SkydioX2
+        return SkydioX2()
+    if args.backend == 'rotorpy':
+        from simulators.rotorpy_plant import RotorPyPlant
+        return RotorPyPlant(vehicle=args.rotorpy_vehicle)
+    if args.backend == 'pybullet':
+        from simulators.pybullet_drones import PyBulletDrones
+        return PyBulletDrones(gui=gui, physics=args.pybullet_physics)
+    return VerticalPlant()
+
+
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--backend', choices=['vertical', 'mujoco'], default='vertical')
+    parser = argparse.ArgumentParser(description='Two-drone altitude MPC demo.')
+    parser.add_argument('--backend', choices=BACKENDS, default='vertical',
+                        help='vertical: ideal 1-D plant; mujoco: slide joints in MuJoCo; '
+                             'skydio: Menagerie Skydio X2 (6-DOF, MuJoCo); '
+                             'rotorpy: RotorPy multirotors; pybullet: gym-pybullet-drones Crazyflies')
+    parser.add_argument('--rotorpy-vehicle', choices=['hummingbird', 'crazyflie'],
+                        default='hummingbird')
+    parser.add_argument('--pybullet-physics', default='pyb',
+                        choices=['pyb', 'dyn', 'pyb_gnd', 'pyb_drag', 'pyb_dw', 'pyb_gnd_drag_dw'],
+                        help='gym-pybullet-drones physics/aero model')
     parser.add_argument('--plot', action='store_true',
                         help='show altitude/error/command plots after the run')
     parser.add_argument('--view', action='store_true',
-                        help='open the live MuJoCo 3D viewer (mujoco backend; use mjpython on macOS)')
+                        help='live 3D view: PyBullet GUI for pybullet, MuJoCo viewer otherwise '
+                             '(use mjpython on macOS for the MuJoCo viewer)')
     parser.add_argument('--snapshot', metavar='PREFIX',
-                        help='save PREFIX_plot.png (and PREFIX_scene.png for mujoco) instead of showing windows')
+                        help='save PREFIX_plot.png and PREFIX_scene.png instead of showing windows')
     args = parser.parse_args()
-    if args.view and args.backend != 'mujoco':
-        parser.error('--view requires --backend mujoco')
+    if args.view and args.backend == 'vertical':
+        parser.error('--view needs a 3D backend (mujoco, skydio, rotorpy, pybullet)')
 
-    if args.backend == 'mujoco':
-        from simulators.mujoco_vertical import MujocoVertical
-        plant = MujocoVertical()
-    else:
-        plant = VerticalPlant()
+    plant = make_plant(args, gui=args.view and args.backend == 'pybullet')
 
     history = {}
-    if args.view:
+    if args.view and args.backend == 'pybullet':
+        step = [0]
+        def on_step():
+            step[0] += 1
+            plant.set_targets([reference(i, (step[0] + 1) * plant.dt) for i in range(2)])
+        plant.set_targets([reference(i, plant.dt) for i in range(2)])
+        errors, peak = run(plant, on_step=on_step, history=history)
+        input('Run finished; press Enter to close the PyBullet window.')
+    elif args.view:
         import visualize
         errors, peak = visualize.live_viewer(plant, run, reference, history)
     else:
         errors, peak = run(plant, history=history)
 
-    print(f'Altitude RMSE (m): {errors[0]:.4f}, {errors[1]:.4f}. Peak input: {peak:.3f} m/s².')
+    print(f'[{args.backend}] Altitude RMSE (m): {errors[0]:.4f}, {errors[1]:.4f}. '
+          f'Peak input: {peak:.3f} m/s².')
     if args.snapshot:
         import matplotlib
         matplotlib.use('Agg')
         import visualize
         visualize.plot(history, args.backend, save=f'{args.snapshot}_plot.png')
         print(f'Saved {args.snapshot}_plot.png')
-        if args.backend == 'mujoco':
-            plant.set_targets([reference(i, history['t'][-1]) for i in range(2)])
-            visualize.snapshot(plant, history, f'{args.snapshot}_scene.png')
+        if args.backend != 'vertical':
+            visualize.snapshot(plant, history, f'{args.snapshot}_scene.png', reference=reference)
             print(f'Saved {args.snapshot}_scene.png')
     elif args.plot:
         import visualize
         visualize.plot(history, args.backend)
+    if hasattr(plant, 'close'):
+        plant.close()

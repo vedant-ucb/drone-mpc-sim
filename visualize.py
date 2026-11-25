@@ -50,14 +50,28 @@ def hud_text(history, step_time):
     return '\n'.join(lines), '\n'.join(vals)
 
 
+def mirror_display(plant):
+    """MuJoCo scene to draw `plant` in: the plant itself if it is MuJoCo-based,
+    otherwise the simple two-drone scene posed from the plant's observed heights."""
+    if hasattr(plant, 'model') and hasattr(plant, 'data'):
+        return plant
+    from simulators.mujoco_vertical import MujocoVertical
+    display = MujocoVertical()
+    display.show_heights([s.height for s in plant.observe()])
+    return display
+
+
 def live_viewer(plant, run, reference, history):
-    """Run the experiment inside MuJoCo's passive viewer at real-time speed."""
+    """Run the experiment inside MuJoCo's passive viewer at real-time speed.
+
+    Non-MuJoCo plants (e.g. RotorPy) are mirrored into the MuJoCo scene."""
     import mujoco
     import mujoco.viewer
     from simulators.mujoco_vertical import COLORS, LANE_X
 
     step = [0]
-    with mujoco.viewer.launch_passive(plant.model, plant.data,
+    display = mirror_display(plant)
+    with mujoco.viewer.launch_passive(display.model, display.data,
                                       show_left_ui=False, show_right_ui=False) as viewer:
         setup_camera(viewer.cam)
 
@@ -75,11 +89,13 @@ def live_viewer(plant, run, reference, history):
                 return False
             step[0] += 1
             t = step[0] * plant.dt
-            plant.set_targets([reference(i, t + plant.dt) for i in range(2)])
+            if display is not plant:
+                display.show_heights([s.height for s in plant.observe()])
+            display.set_targets([reference(i, t + plant.dt) for i in range(2)])
             refresh()
             wallclock.sleep(plant.dt)
 
-        plant.set_targets([reference(i, 0.0) for i in range(2)])
+        display.set_targets([reference(i, 0.0) for i in range(2)])
         result = run(plant, on_step=on_step, history=history)
         print('Run finished; close the viewer window to exit.')
         while viewer.is_running():
@@ -88,16 +104,19 @@ def live_viewer(plant, run, reference, history):
     return result
 
 
-def snapshot(plant, history, path, width=1600, height=1000):
-    """Offscreen render of the current MuJoCo state (with trails) to a PNG."""
+def snapshot(plant, history, path, reference=None, width=1600, height=1000):
+    """Offscreen render of the plant's current state (with trails) to a PNG."""
     import mujoco
     from matplotlib import image
     from simulators.mujoco_vertical import COLORS, LANE_X
 
+    display = mirror_display(plant)
+    if reference is not None and history.get('t'):
+        display.set_targets([reference(i, history['t'][-1]) for i in range(2)])
     cam = mujoco.MjvCamera()
     setup_camera(cam)
-    with mujoco.Renderer(plant.model, height=height, width=width) as r:
-        r.update_scene(plant.data, camera=cam)
+    with mujoco.Renderer(display.model, height=height, width=width) as r:
+        r.update_scene(display.data, camera=cam)
         draw_trails(r.scene, history, LANE_X, COLORS)
         image.imsave(path, r.render())
 

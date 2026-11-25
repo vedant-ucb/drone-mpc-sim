@@ -64,7 +64,14 @@ def _lane(i):
         f'</body>')
 
 
-MJCF = f'''
+def scene_xml(drones=True):
+    """Shared scene (sky, floor, light, lane poles, reference markers).
+
+    drones=False leaves out the simple slide-joint drones so other vehicle
+    models (e.g. the Menagerie Skydio X2) can be attached instead.
+    """
+    bodies = _drone(0) + _drone(1) if drones else ''
+    return f'''
 <mujoco model="two_drone_altitude">
   <option timestep="0.005" gravity="0 0 -9.81"/>
   <visual>
@@ -86,10 +93,13 @@ MJCF = f'''
   <worldbody>
     <light pos="1 -1 6" dir="0 0.15 -1" diffuse="0.8 0.8 0.8" castshadow="true"/>
     <geom name="floor" type="plane" size="30 30 0.1" material="floor" {_VIS}/>
-    {_drone(0)}{_drone(1)}
+    {bodies}
     {_lane(0)}{_lane(1)}
   </worldbody>
 </mujoco>'''
+
+
+MJCF = scene_xml()
 
 
 class MujocoVertical:
@@ -115,8 +125,14 @@ class MujocoVertical:
         mujoco.mj_step(self.model, self.data, nstep=20)
 
     def set_targets(self, heights):
-        """Move the translucent reference rings (visual only)."""
+        """Move the reference markers on the lane poles (visual only)."""
         for i, h in enumerate(heights):
             self.data.mocap_pos[self.mocap[i]] = (LANE_X[i], 0.0, h)
         # Recompute body poses for rendering only; does not touch qpos/qvel.
+        mujoco.mj_kinematics(self.model, self.data)
+
+    def show_heights(self, heights):
+        """Pose the drones kinematically (used to mirror another simulator)."""
+        for i, h in enumerate(heights):
+            self.data.qpos[self.qadr[i]] = h - self.model.body_pos[self.body[i], 2]
         mujoco.mj_kinematics(self.model, self.data)
