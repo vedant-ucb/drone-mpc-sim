@@ -1,0 +1,18 @@
+[submodule "gym-pybullet-drones"]
+	path = third_party/gym-pybullet-drones
+	url = https://github.com/learnsyslab/gym-pybullet-drones.git
+[submodule "rotorpy"]
+	path = third_party/rotorpy
+	url = https://github.com/spencerfolk/rotorpy.git
+[submodule "PX4-Autopilot"]
+	path = third_party/PX4-Autopilot
+	url = https://github.com/PX4/PX4-Autopilot.git
+[submodule "gz-sim"]
+	path = third_party/gz-sim
+	url = https://github.com/gazebosim/gz-sim.git
+[submodule "mujoco"]
+	path = third_party/mujoco
+	url = https://github.com/google-deepmind/mujoco.git
+[submodule "mujoco_menagerie"]
+	path = third_party/mujoco_menagerie
+	url = https://github.com/google-deepmind/mujoco_menagerie.git
