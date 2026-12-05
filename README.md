@@ -88,6 +88,15 @@ lead's measured position and velocity. Close the viewer to finish and
 save the plot if requested. On macOS, use `mjpython` in place of `python`
 for this viewer.
 
+### Fly the lead drone with a PS5 controller
+
+```sh
+python -m pip install pygame
+python -m drone_control.ps5_skydio
+```
+
+Connect the DualSense by USB or Bluetooth before starting. The left stick moves the lead in the horizontal plane, `L2` descends, `R2` climbs, and holding Cross keeps the current position. The same four-thrust MPC flies the lead, and the follower still uses only the lead's measured position and velocity. On macOS, use `mjpython` for this viewer.
+
 ## Earlier altitude demo
 
 `deprecated/` holds the original one-dimensional altitude demo, its simulator adapters, and both interceptor notebooks. The current scripts do not import those files. Viru's 12-state notebook remains there as the source that `mpc/four_thrust.py` was adapted from.

@@ -180,3 +180,50 @@ class SkydioFormationTests(unittest.TestCase):
         self.assertLess(np.linalg.norm(lead[:3] - position[:, 0]), 0.2)
         self.assertLess(np.linalg.norm(lead[:3] - follower[:3] - FOLLOW_OFFSET), 0.2)
         self.assertLess(np.linalg.norm(lead[3:6] - follower[3:6]), 0.2)
+
+
+class DualSenseMappingTests(unittest.TestCase):
+    def test_stick_and_triggers_use_the_keyboard_speed_limits(self):
+        from drone_control.ps5_skydio import stick_velocity
+
+        np.testing.assert_allclose(stick_velocity(0, -1, 0, 0, False), [1.5, 0, 0])
+        np.testing.assert_allclose(stick_velocity(-1, 0, 0, 0, False), [0, 1.5, 0])
+        np.testing.assert_allclose(stick_velocity(0, 0, 0, 1, False)[2], 0.75)
+        np.testing.assert_allclose(stick_velocity(0, 0, 1, 0, False)[2], -0.75)
+        self.assertEqual(np.sum(np.abs(stick_velocity(1, -1, 0, 0, False)[:2])), 1.5)
+        np.testing.assert_array_equal(stick_velocity(1, -1, 0, 1, True), np.zeros(3))
+        np.testing.assert_array_equal(stick_velocity(0.1, -0.1, 0, 0, False), np.zeros(3))
+
+    def test_reference_advances_with_the_held_stick(self):
+        from drone_control.ps5_skydio import GamepadLead
+
+        class FixedPad:
+            def read(self):
+                return 0.0, -1.0, 0.0, 0.0, False
+
+        state = np.array([4., 1., 3., *([0.] * 9)])
+        reference = GamepadLead(FixedPad()).reference(state, 0.1, 4)
+        np.testing.assert_allclose(reference[:3, -1], [4.6, 1.0, 3.0])
+        np.testing.assert_allclose(reference[3:6, 0], [1.5, 0.0, 0.0])
+        np.testing.assert_array_equal(reference[6:], np.zeros((6, 5)))
+
+    def test_missing_controller_is_reported(self):
+        import pygame
+        from pygame._sdl2 import controller as sdl_controller
+
+        from drone_control.ps5_skydio import PygameDualSense
+
+        pygame.init()
+        sdl_controller.init()
+        connected = sdl_controller.get_count() > 0
+        pygame.quit()
+        if connected:
+            pad = PygameDualSense()
+            try:
+                self.assertEqual(len(pad.read()), 5)
+            finally:
+                pad.close()
+            return
+        with self.assertRaises(RuntimeError) as caught:
+            PygameDualSense()
+        self.assertIn('No game controller', str(caught.exception))
