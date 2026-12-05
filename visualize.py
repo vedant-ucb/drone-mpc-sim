@@ -104,7 +104,7 @@ def mirror_display(plant):
     otherwise the simple two-drone scene posed from the plant's observed heights."""
     if hasattr(plant, 'model') and hasattr(plant, 'data'):
         return plant
-    from simulators.mujoco_vertical import MujocoVertical
+    from deprecated.simulators.mujoco_vertical import MujocoVertical
     display = MujocoVertical()
     display.show_heights([s.height for s in plant.observe()])
     return display
@@ -116,7 +116,7 @@ def live_viewer(plant, run, reference, history):
     Non-MuJoCo plants (e.g. RotorPy) are mirrored into the MuJoCo scene."""
     import mujoco
     import mujoco.viewer
-    from simulators.mujoco_vertical import COLORS, LANE_X
+    from deprecated.simulators.mujoco_vertical import COLORS, LANE_X
 
     step = [0]
     display = mirror_display(plant)
@@ -157,7 +157,7 @@ def snapshot(plant, history, path, reference=None, width=1600, height=1000):
     """Offscreen render of the plant's current state (with trails) to a PNG."""
     import mujoco
     from matplotlib import image
-    from simulators.mujoco_vertical import COLORS, LANE_X
+    from deprecated.simulators.mujoco_vertical import COLORS, LANE_X
 
     display = mirror_display(plant)
     if reference is not None and history.get('t'):

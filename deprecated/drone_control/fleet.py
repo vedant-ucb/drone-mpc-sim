@@ -1,3 +1,5 @@
+#default script from Vedant's drone-mpc-sim repository
+
 """Coordinate two vehicles from a single observation snapshot per tick."""
 from collections.abc import Callable
 from math import isclose

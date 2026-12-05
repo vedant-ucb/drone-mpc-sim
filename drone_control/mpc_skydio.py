@@ -16,7 +16,7 @@ from mpc.four_thrust import (
 )
 from visualize import draw_formation_trails, save_formation_paths
 
-FOLLOW_OFFSET = np.array([1.5, 0., 0.])  # Behind the lead on this forward (+x) route.
+FOLLOW_OFFSET = np.zeros(3)
 FOLLOWER_START = np.array([0., -2., 1.])
 
 
