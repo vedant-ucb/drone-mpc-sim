@@ -4,6 +4,7 @@ import time as wallclock
 import numpy as np
 
 COLORS_HEX = ('#3380F2', '#FA8C26')  # match simulators.mujoco_vertical.COLORS
+FORMATION_COLORS = ((0.95, 0.36, 0.07), (0.12, 0.46, 0.85))  # lead, follower
 
 
 # ---------------------------------------------------------------- MuJoCo 3D
@@ -37,6 +38,54 @@ def draw_trails(scn, history, lane_x, colors, max_points=80):
                                 np.array([*colors[i], 0.15 + 0.75 * a], dtype=np.float32))
             mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.006 + 0.006 * a, p0, p1)
             scn.ngeom += 1
+
+
+def draw_formation_trails(scene, positions):
+    """Draw actual world-space trails for (sample, vehicle, xyz) positions."""
+    import mujoco
+
+    scene.ngeom = 0
+    segments = min(len(positions) - 1, scene.maxgeom // 2, 300)
+    if segments < 1:
+        return
+    samples = np.linspace(0, len(positions) - 1, segments + 1, dtype=int)
+    paths = np.asarray(positions)[samples]
+    for path, color in zip(paths.transpose(1, 0, 2), FORMATION_COLORS):
+        rgba = np.array([*color, 0.9], dtype=np.float32)
+        for start, end in zip(path[:-1], path[1:]):
+            if np.array_equal(start, end):
+                continue
+            geom = scene.geoms[scene.ngeom]
+            mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE,
+                                np.zeros(3), np.zeros(3), np.eye(3).ravel(), rgba)
+            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.035, start, end)
+            scene.ngeom += 1
+
+
+def save_formation_paths(positions, path):
+    """Save both measured center-of-mass trajectories as a 3D figure."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator
+
+    positions = np.asarray(positions)
+    fig = Figure(figsize=(9, 4.7), layout='constrained')
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(projection='3d')
+    for trajectory, color, label in zip(positions.transpose(1, 0, 2), FORMATION_COLORS,
+                                        ('Lead', 'Follower')):
+        ax.plot(*trajectory.T, color=color, lw=2.2, label=label)
+        ax.scatter(*trajectory[0], marker='o', color=color, depthshade=False)
+        ax.scatter(*trajectory[-1], marker='s', color=color, depthshade=False)
+    span = np.ptp(positions.reshape(-1, 3), axis=0)
+    ax.set_box_aspect(np.maximum(span, 1.))
+    ax.set(xlabel='x (m)', ylabel='y (m)', zlabel='z (m)',
+           title='Simulated Skydio X2 flight paths')
+    ax.view_init(elev=27, azim=-68)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+    ax.zaxis.set_major_locator(MaxNLocator(nbins=3, integer=True))
+    ax.legend(title='Circle: start · Square: end', loc='upper left', frameon=False)
+    fig.savefig(path, dpi=160)
 
 
 def hud_text(history, step_time):

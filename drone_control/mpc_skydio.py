@@ -1,0 +1,249 @@
+"""Fly two Skydio X2s in formation with four-thrust MPC in MuJoCo."""
+import argparse
+from contextlib import contextmanager, nullcontext
+from itertools import count
+from math import ceil, isclose, isfinite
+from pathlib import Path
+from time import monotonic, sleep
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from .skydio import SkydioPair
+from mpc.four_thrust import (
+    ALTITUDE_BOUNDS, ATTITUDE_RATE_LIMITS, MAX_SPEED_L1,
+    FourThrustMPC, MPCSolveError, reference_for_horizon, target_trajectory,
+)
+from visualize import draw_formation_trails, save_formation_paths
+
+FOLLOW_OFFSET = np.array([1.5, 0., 0.])  # Behind the lead on this forward (+x) route.
+FOLLOWER_START = np.array([0., -2., 1.])
+
+
+def follower_reference(lead_position, lead_velocity, dt, horizon):
+    """Extrapolate from one current lead observation, assuming constant velocity."""
+    elapsed = dt * np.arange(horizon + 1)
+    reference = np.zeros((12, horizon + 1))
+    reference[:3] = (lead_position - FOLLOW_OFFSET)[:, None] + lead_velocity[:, None] * elapsed
+    reference[3:6] = lead_velocity[:, None]
+    return reference
+
+
+def mpc_state(observation, com_offset):
+    """Map the MuJoCo body-origin pose to the MPC's center-of-mass state."""
+    position, quaternion_wxyz, velocity, body_rate = observation
+    rotation = Rotation.from_quat(quaternion_wxyz[[1, 2, 3, 0]])
+    com_position = position + rotation.apply(com_offset)
+    com_velocity = velocity + rotation.apply(np.cross(body_rate, com_offset))
+    roll_pitch_yaw = rotation.as_euler('xyz')
+    return np.concatenate((com_position, com_velocity, roll_pitch_yaw, body_rate))
+
+
+class SkydioMPCSimulation:
+    def __init__(self, plant, controller):
+        self.plant, self.controller = plant, controller
+        self.substeps = physics_substeps(controller.dt, plant.dt)
+        self.com_offset = plant.com_offset
+        self.plant.reset(com_position=FOLLOWER_START)
+        self.last_thrust = plant.hover_thrusts
+        self.tick = 0
+
+    @property
+    def time(self):
+        return self.tick * self.controller.dt
+
+    def observe(self):
+        return mpc_state(self.plant.observe(), self.com_offset)
+
+    def step(self):
+        controller = self.controller
+        reference = reference_for_horizon(self.time, controller.dt, controller.horizon)
+        try:
+            thrust = controller.command(self.observe(), reference, self.last_thrust)
+        except RuntimeError as exc:
+            raise RuntimeError(f'MPC solve failed at tick {self.tick} (t={self.time:.2f} s): {exc}') from exc
+        self.plant.step(thrust, substeps=self.substeps)
+        self.last_thrust = thrust
+        self.tick += 1
+        return self.observe()
+
+
+def physics_substeps(control_dt, physics_dt):
+    substeps = round(control_dt / physics_dt)
+    if substeps < 1 or not isclose(control_dt, substeps * physics_dt):
+        raise ValueError('MPC period must be an integer multiple of the MuJoCo timestep')
+    return substeps
+
+
+class SkydioFormationSimulation:
+    """Two independent four-thrust controllers, stepped together in one world."""
+
+    def __init__(self):
+        lead_start, _ = target_trajectory(0.)
+        self.plant = SkydioPair(lead_position=lead_start[:, 0], follower_position=FOLLOWER_START)
+        self.vehicles = self.plant.lead, self.plant.follower
+        self.controllers = tuple(FourThrustMPC(**vehicle.hover_model_parameters())
+                                 for vehicle in self.vehicles)
+        self.dt = self.controllers[0].dt
+        self.substeps = physics_substeps(self.dt, self.plant.dt)
+        self.com_offsets = tuple(vehicle.com_offset for vehicle in self.vehicles)
+        self.last_thrusts = tuple(vehicle.hover_thrusts for vehicle in self.vehicles)
+        self._recovery = {}
+        self._recovering = set()
+        self.tick = 0
+
+    @property
+    def time(self):
+        return self.tick * self.dt
+
+    def observe(self):
+        return tuple(mpc_state(vehicle.observe(), offset)
+                     for vehicle, offset in zip(self.vehicles, self.com_offsets))
+
+    def _command(self, index, state, reference, *, allow_recovery):
+        mpc = self.controllers[index]
+        previous = self.last_thrusts[index]
+        label = ('Lead', 'Follower')[index]
+        try:
+            thrust = mpc.command(state, reference, previous)
+        except MPCSolveError as exc:
+            if not allow_recovery:
+                raise RuntimeError(f'{label} MPC solve failed at t={self.time:.2f} s: {exc}') from exc
+            if index not in self._recovery:
+                self._recovery[index] = FourThrustMPC(**self.vehicles[index].hover_model_parameters(),
+                                                      dt=mpc.dt, horizon=mpc.horizon,
+                                                      soft_state_limits=True)
+            try:
+                thrust = self._recovery[index].command(state, reference, previous)
+            except MPCSolveError as recovery_error:
+                raise RuntimeError(f'{label} MPC recovery failed at t={self.time:.2f} s: '
+                                   f'{exc}; recovery {recovery_error}') from recovery_error
+            if index not in self._recovering:
+                print(f'{label} MPC at t={self.time:.2f} s: {exc}. '
+                      'Recovering with penalized state limits; thrust limits are unchanged.', flush=True)
+                self._recovering.add(index)
+        else:
+            self._recovering.discard(index)
+        return thrust
+
+    def step(self, *, lead_reference=None):
+        lead_mpc, follower_mpc = self.controllers
+        lead_state, follower_state = self.observe()
+        follower_ref = follower_reference(lead_state[:3], lead_state[3:6],
+                                          follower_mpc.dt, follower_mpc.horizon)
+        interactive = lead_reference is not None
+        if lead_reference is None:
+            lead_ref = reference_for_horizon(self.time, self.dt, lead_mpc.horizon)
+        else:
+            lead_ref = lead_reference(lead_state, lead_mpc.dt, lead_mpc.horizon)
+        lead_thrust = self._command(0, lead_state, lead_ref, allow_recovery=interactive)
+        follower_thrust = self._command(1, follower_state, follower_ref, allow_recovery=interactive)
+
+        self.plant.step(lead_thrust, follower_thrust, substeps=self.substeps)
+        self.last_thrusts = lead_thrust, follower_thrust
+        self.tick += 1
+        return self.observe()
+
+
+@contextmanager
+def _viewer(plant, key_callback=None):
+    from mujoco import mjtCamera, viewer
+
+    with viewer.launch_passive(plant.model, plant.data, key_callback=key_callback) as window:
+        with window.lock():
+            window.cam.type = mjtCamera.mjCAMERA_TRACKING
+            window.cam.trackbodyid = plant.follower.body_id
+            window.cam.azimuth = 90.
+            window.cam.elevation = -25.
+            window.cam.distance = 14.
+        window.sync()
+        yield window
+
+
+def _summarize(times, states, thrusts, *, scripted):
+    lead, follower = states[:, 0], states[:, 1]
+    spacing = lead[:, :3] - follower[:, :3]
+    separation = np.linalg.norm(spacing, axis=1)
+    formation_error = np.linalg.norm(spacing - FOLLOW_OFFSET, axis=1)
+    relative_speed = np.linalg.norm(lead[:, 3:6] - follower[:, 3:6], axis=1)
+    speed = np.linalg.norm(states[:, :, 3:6], axis=2)
+    close_since = None
+    rendezvous = None
+    for t, distance, relative in zip(times, formation_error, relative_speed):
+        if distance > 0.4 or relative > 0.5:
+            close_since = None
+        elif close_since is None:
+            close_since = t
+        elif t - close_since >= 0.4 - 1e-9:
+            rendezvous = t
+            break
+    if scripted:
+        target_p, _ = target_trajectory(times[-1])
+        print(f'Lead final path error: {np.linalg.norm(lead[-1, :3] - target_p[:, 0]):.3f} m')
+    print(f'Final formation error: {formation_error[-1]:.3f} m; '
+          f'minimum / final spacing: {min(separation):.3f} / {separation[-1]:.3f} m')
+    print(f'Final relative speed: {relative_speed[-1]:.3f} m/s; peak speed: {np.max(speed):.3f} m/s')
+    print(f'Formation reached: {"no" if rendezvous is None else f"{rendezvous:.2f} s"}')
+    if len(thrusts):
+        for i, label in enumerate(('Lead', 'Follower')):
+            commands = thrusts[:, i]
+            print(f'{label} motor thrust range: {np.min(commands):.3f} to {np.max(commands):.3f} N')
+    states = states.reshape(-1, 12)
+    z = states[:, 2]
+    altitude_excess = max(0., ALTITUDE_BOUNDS[0] - min(z), max(z) - ALTITUDE_BOUNDS[1])
+    speed_excess = max(0., np.max(np.sum(np.abs(states[:, 3:6]), axis=1)) - MAX_SPEED_L1)
+    angular_excess = np.maximum(0., np.max(np.abs(states[:, 6:12]), axis=0) - ATTITUDE_RATE_LIMITS)
+    print(f'Maximum measured constraint excess at control ticks: {altitude_excess:.3f} m altitude, '
+          f'{speed_excess:.3f} m/s L1 speed, {np.rad2deg(max(angular_excess[:3])):.3f} deg attitude, '
+          f'{np.rad2deg(max(angular_excess[3:])):.3f} deg/s body rate')
+
+
+def add_plot_option(parser):
+    parser.add_argument('--plot', nargs='?', const=Path('skydio_trajectories.png'), type=Path,
+                        metavar='FILE', help='save a 3D trajectory plot (default skydio_trajectories.png)')
+
+
+def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None):
+    """Run the same plant and follower with either a scripted or supplied lead reference."""
+    if seconds is None and not view:
+        raise ValueError('A headless run requires a finite duration')
+    simulation = SkydioFormationSimulation()
+    states, thrusts = [np.asarray(simulation.observe())], []
+    ticks = count() if seconds is None else range(ceil(seconds / simulation.dt))
+    with _viewer(simulation.plant, key_callback) if view else nullcontext() as window:
+        positions = [states[0][:, :3]] if window is not None else None
+        for _ in ticks:
+            started = monotonic()
+            if window is not None and not window.is_running():
+                break
+            states.append(np.asarray(simulation.step(lead_reference=lead_reference)))
+            thrusts.append(simulation.last_thrusts)
+            if window is not None:
+                positions.append(states[-1][:, :3])
+                with window.lock():
+                    draw_formation_trails(window.user_scn, positions)
+                window.sync()
+                delay = simulation.dt - (monotonic() - started)
+                if delay > 0:
+                    sleep(delay)
+    states = np.array(states)
+    _summarize(simulation.dt * np.arange(len(states)), states, np.array(thrusts),
+               scripted=lead_reference is None)
+    if plot is not None:
+        save_formation_paths(states[:, :, :3], plot)
+        print(f'Saved flight paths to {plot}')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--seconds', type=float, default=22., help='simulated duration (default 22 s)')
+    parser.add_argument('--view', action='store_true', help='show both drones and their live trails')
+    add_plot_option(parser)
+    args = parser.parse_args(argv)
+    if not isfinite(args.seconds) or args.seconds <= 0:
+        parser.error('--seconds must be positive and finite')
+    run_formation(seconds=args.seconds, view=args.view, plot=args.plot)
+
+
+if __name__ == '__main__':
+    main()
