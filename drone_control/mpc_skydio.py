@@ -78,11 +78,12 @@ def physics_substeps(control_dt, physics_dt):
 class SkydioFormationSimulation:
     """Two independent four-thrust controllers, stepped together in one world."""
 
-    def __init__(self):
+    def __init__(self, controller_factory=None):
         lead_start, _ = target_trajectory(0.)
         self.plant = SkydioPair(lead_position=lead_start[:, 0], follower_position=FOLLOWER_START)
         self.vehicles = self.plant.lead, self.plant.follower
-        self.controllers = tuple(FourThrustMPC(**vehicle.hover_model_parameters())
+        self._controller_factory = FourThrustMPC if controller_factory is None else controller_factory
+        self.controllers = tuple(self._controller_factory(**vehicle.hover_model_parameters())
                                  for vehicle in self.vehicles)
         self.dt = self.controllers[0].dt
         self.substeps = physics_substeps(self.dt, self.plant.dt)
@@ -110,9 +111,9 @@ class SkydioFormationSimulation:
             if not allow_recovery:
                 raise RuntimeError(f'{label} MPC solve failed at t={self.time:.2f} s: {exc}') from exc
             if index not in self._recovery:
-                self._recovery[index] = FourThrustMPC(**self.vehicles[index].hover_model_parameters(),
-                                                      dt=mpc.dt, horizon=mpc.horizon,
-                                                      soft_state_limits=True)
+                self._recovery[index] = self._controller_factory(
+                    **self.vehicles[index].hover_model_parameters(),
+                    dt=mpc.dt, horizon=mpc.horizon, soft_state_limits=True)
             try:
                 thrust = self._recovery[index].command(state, reference, previous)
             except MPCSolveError as recovery_error:
@@ -203,11 +204,12 @@ def add_plot_option(parser):
                         metavar='FILE', help='save a 3D trajectory plot (default skydio_trajectories.png)')
 
 
-def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None):
+def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None,
+                  controller_factory=None):
     """Run the same plant and follower with either a scripted or supplied lead reference."""
     if seconds is None and not view:
         raise ValueError('A headless run requires a finite duration')
-    simulation = SkydioFormationSimulation()
+    simulation = SkydioFormationSimulation(controller_factory)
     states, thrusts = [np.asarray(simulation.observe())], []
     ticks = count() if seconds is None else range(ceil(seconds / simulation.dt))
     with _viewer(simulation.plant, key_callback) if view else nullcontext() as window:

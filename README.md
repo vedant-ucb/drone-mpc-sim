@@ -97,6 +97,16 @@ python -m drone_control.ps5_skydio
 
 Connect the DualSense by USB or Bluetooth before starting. The left stick moves the lead in the horizontal plane, `L2` descends, `R2` climbs, and holding Cross keeps the current position. The same four-thrust MPC flies the lead, and the follower still uses only the lead's measured position and velocity. On macOS, use `mjpython` for this viewer.
 
+### Nonlinear rigid-body MPC
+
+```sh
+python -m drone_control.nonlinear_skydio --view
+python -m drone_control.nonlinear_skydio --teleop keyboard
+python -m drone_control.nonlinear_skydio --teleop ps5
+```
+
+This is the same two-Skydio flight, with the same keyboard and PS5 commands. The planner integrates the notebook's nonlinear rigid-body model, so thrust accelerates along the tilted body axis. MuJoCo still simulates both vehicles. The teleop preview is 1.2 s so the two solves keep up with the viewer; the linear scripts keep the 3 s hover-linear plan.
+
 ## Earlier altitude demo
 
 `deprecated/` holds the original one-dimensional altitude demo, its simulator adapters, and both interceptor notebooks. The current scripts do not import those files. Viru's 12-state notebook remains there as the source that `mpc/four_thrust.py` was adapted from.
