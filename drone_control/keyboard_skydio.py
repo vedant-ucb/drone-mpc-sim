@@ -6,7 +6,7 @@ from queue import Empty, SimpleQueue
 import numpy as np
 
 from mpc.four_thrust import ALTITUDE_BOUNDS
-from .mpc_skydio import add_plot_option, run_formation
+from .mpc_skydio import add_lidar_option, add_plot_option, run_formation
 
 
 KEY_HELP = ('Tap W/S to move along +/-x, A/D along +/-y, Q/E to descend/climb, '
@@ -73,13 +73,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=KEY_HELP)
     parser.add_argument('--seconds', type=float, help='simulation duration (default: until viewer closes)')
     add_plot_option(parser)
+    add_lidar_option(parser)
     args = parser.parse_args(argv)
     if args.seconds is not None and (not isfinite(args.seconds) or args.seconds <= 0):
         parser.error('--seconds must be positive and finite')
     controls = KeyboardLead()
     print(KEY_HELP, flush=True)
     run_formation(seconds=args.seconds, view=True, plot=args.plot,
-                  lead_reference=controls.reference, key_callback=controls.on_key)
+                  lead_reference=controls.reference, key_callback=controls.on_key,
+                  lidar=not args.no_lidar, lidar_seed=args.lidar_seed)
 
 
 if __name__ == '__main__':

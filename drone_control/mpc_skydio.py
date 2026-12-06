@@ -9,6 +9,9 @@ from time import monotonic, sleep
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .lidar_track import (
+    AZIMUTH_SIGMA, ELEVATION_SIGMA, RANGE_SIGMA, LeadLidarTracker,
+)
 from .skydio import SkydioPair
 from mpc.four_thrust import (
     ALTITUDE_BOUNDS, ATTITUDE_RATE_LIMITS, MAX_SPEED_L1,
@@ -78,7 +81,7 @@ def physics_substeps(control_dt, physics_dt):
 class SkydioFormationSimulation:
     """Two independent four-thrust controllers, stepped together in one world."""
 
-    def __init__(self, controller_factory=None):
+    def __init__(self, controller_factory=None, *, lidar=True, lidar_seed=None):
         lead_start, _ = target_trajectory(0.)
         self.plant = SkydioPair(lead_position=lead_start[:, 0], follower_position=FOLLOWER_START)
         self.vehicles = self.plant.lead, self.plant.follower
@@ -91,6 +94,9 @@ class SkydioFormationSimulation:
         self.last_thrusts = tuple(vehicle.hover_thrusts for vehicle in self.vehicles)
         self._recovery = {}
         self._recovering = set()
+        self.tracker = LeadLidarTracker(self.dt, lidar_seed) if lidar else None
+        self.leader_estimate = None
+        self.track_errors = []
         self.tick = 0
 
     @property
@@ -127,10 +133,23 @@ class SkydioFormationSimulation:
             self._recovering.discard(index)
         return thrust
 
+    def _leader_observation(self, lead_state, follower_state):
+        """Position and velocity of the lead used to build the follower reference."""
+        if self.tracker is None:
+            self.leader_estimate = lead_state[:3], lead_state[3:6]
+            return self.leader_estimate
+        rotation = Rotation.from_euler('xyz', follower_state[6:9])
+        position, velocity = self.tracker.update(follower_state[:3], rotation, lead_state[:3])
+        self.leader_estimate = position, velocity
+        self.track_errors.append(np.concatenate((position - lead_state[:3],
+                                                 velocity - lead_state[3:6])))
+        return position, velocity
+
     def step(self, *, lead_reference=None):
         lead_mpc, follower_mpc = self.controllers
         lead_state, follower_state = self.observe()
-        follower_ref = follower_reference(lead_state[:3], lead_state[3:6],
+        lead_position, lead_velocity = self._leader_observation(lead_state, follower_state)
+        follower_ref = follower_reference(lead_position, lead_velocity,
                                           follower_mpc.dt, follower_mpc.horizon)
         interactive = lead_reference is not None
         if lead_reference is None:
@@ -161,7 +180,7 @@ def _viewer(plant, key_callback=None):
         yield window
 
 
-def _summarize(times, states, thrusts, *, scripted):
+def _summarize(times, states, thrusts, *, scripted, track_errors=None):
     lead, follower = states[:, 0], states[:, 1]
     spacing = lead[:, :3] - follower[:, :3]
     separation = np.linalg.norm(spacing, axis=1)
@@ -184,6 +203,11 @@ def _summarize(times, states, thrusts, *, scripted):
     print(f'Final formation error: {formation_error[-1]:.3f} m; '
           f'minimum / final spacing: {min(separation):.3f} / {separation[-1]:.3f} m')
     print(f'Final relative speed: {relative_speed[-1]:.3f} m/s; peak speed: {np.max(speed):.3f} m/s')
+    if track_errors is not None and len(track_errors):
+        position_error = np.linalg.norm(track_errors[:, :3], axis=1)
+        velocity_error = np.linalg.norm(track_errors[:, 3:], axis=1)
+        print(f'Lidar lead estimate RMS error: {np.sqrt(np.mean(position_error**2)):.3f} m, '
+              f'{np.sqrt(np.mean(velocity_error**2)):.3f} m/s')
     print(f'Formation reached: {"no" if rendezvous is None else f"{rendezvous:.2f} s"}')
     if len(thrusts):
         for i, label in enumerate(('Lead', 'Follower')):
@@ -204,12 +228,24 @@ def add_plot_option(parser):
                         metavar='FILE', help='save a 3D trajectory plot (default skydio_trajectories.png)')
 
 
+def add_lidar_option(parser):
+    parser.add_argument('--no-lidar', action='store_true',
+                        help="give the follower the lead's true position and velocity")
+    parser.add_argument('--lidar-seed', type=int, default=None,
+                        help='seed the lidar noise (default: nondeterministic)')
+
+
 def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None,
-                  controller_factory=None):
+                  controller_factory=None, lidar=True, lidar_seed=None):
     """Run the same plant and follower with either a scripted or supplied lead reference."""
     if seconds is None and not view:
         raise ValueError('A headless run requires a finite duration')
-    simulation = SkydioFormationSimulation(controller_factory)
+    simulation = SkydioFormationSimulation(controller_factory, lidar=lidar, lidar_seed=lidar_seed)
+    if simulation.tracker is not None:
+        print('Follower lidar: VLP-16 range/azimuth/elevation noise, '
+              f'sigma {RANGE_SIGMA:.3f} m, {np.rad2deg(AZIMUTH_SIGMA):.1f} deg, '
+              f'{np.rad2deg(ELEVATION_SIGMA):.2f} deg. Constant-velocity Kalman filter.',
+              flush=True)
     states, thrusts = [np.asarray(simulation.observe())], []
     ticks = count() if seconds is None else range(ceil(seconds / simulation.dt))
     with _viewer(simulation.plant, key_callback) if view else nullcontext() as window:
@@ -230,7 +266,8 @@ def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None
                     sleep(delay)
     states = np.array(states)
     _summarize(simulation.dt * np.arange(len(states)), states, np.array(thrusts),
-               scripted=lead_reference is None)
+               scripted=lead_reference is None,
+               track_errors=np.array(simulation.track_errors) if simulation.track_errors else None)
     if plot is not None:
         save_formation_paths(states[:, :, :3], plot)
         print(f'Saved flight paths to {plot}')
@@ -241,10 +278,12 @@ def main(argv=None):
     parser.add_argument('--seconds', type=float, default=22., help='simulated duration (default 22 s)')
     parser.add_argument('--view', action='store_true', help='show both drones and their live trails')
     add_plot_option(parser)
+    add_lidar_option(parser)
     args = parser.parse_args(argv)
     if not isfinite(args.seconds) or args.seconds <= 0:
         parser.error('--seconds must be positive and finite')
-    run_formation(seconds=args.seconds, view=args.view, plot=args.plot)
+    run_formation(seconds=args.seconds, view=args.view, plot=args.plot,
+                  lidar=not args.no_lidar, lidar_seed=args.lidar_seed)
 
 
 if __name__ == '__main__':

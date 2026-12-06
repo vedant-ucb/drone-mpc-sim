@@ -9,7 +9,7 @@ from math import isfinite
 
 from mpc.four_thrust_nonlinear import NonlinearFourThrustMPC
 from .keyboard_skydio import KEY_HELP, KeyboardLead
-from .mpc_skydio import add_plot_option, run_formation
+from .mpc_skydio import add_lidar_option, add_plot_option, run_formation
 from .ps5_skydio import HELP as PS5_HELP, GamepadLead, PygameDualSense
 
 # Shorter than the notebook's 30-step, 10-substep plant so two solves fit in a
@@ -35,6 +35,7 @@ def main(argv=None):
                         help='simulated duration (scripted default 22 s; teleop runs until the viewer closes)')
     parser.add_argument('--view', action='store_true', help='show both drones and their live trails')
     add_plot_option(parser)
+    add_lidar_option(parser)
     args = parser.parse_args(argv)
     if args.seconds is not None and (not isfinite(args.seconds) or args.seconds <= 0):
         parser.error('--seconds must be positive and finite')
@@ -67,7 +68,8 @@ def main(argv=None):
     try:
         run_formation(seconds=seconds, view=view, plot=args.plot,
                       lead_reference=lead_reference, key_callback=key_callback,
-                      controller_factory=nonlinear_controller)
+                      controller_factory=nonlinear_controller,
+                      lidar=not args.no_lidar, lidar_seed=args.lidar_seed)
     finally:
         if gamepad is not None:
             gamepad.close()
