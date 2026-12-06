@@ -53,13 +53,13 @@ If a keyboard or PS5 solve fails, that drone is solved again with penalized slac
 
 ## Depth-camera estimate of the lead
 
-The follower measures the lead with a model of an Intel RealSense D435 at the follower’s center of mass, looking along body +x. The D435 weighs about 72 g, so it can ride on the 1.325 kg X2. A detection is one depth along the camera ray. The depth field of view is 87° by 58°, and depths closer than 0.105 m are dropped. The noise is Gaussian. Its head-on standard deviation, in meters, is the fit from Ahn, Chae, Noh, Nam, and Hong:
+The follower’s picture of the lead starts from the simulator’s true position and velocity. An Intel RealSense D435 noise model then shifts that position along the line from the follower to the lead. The field of view is not applied, so a lead beside or behind the follower is still tracked. The noise is Gaussian. Its head-on standard deviation, in meters, uses the distance between the drones in the fit from Ahn, Chae, Noh, Nam, and Hong:
 
 \[
 \sigma_z = 0.001 + 0.0007\,z + 0.004\,z^2
 \]
 
-That paper also fits a dependence on the incidence angle of a flat wall. The lead is not a wall, so that term is not used. The 3D point is the camera ray times the noisy depth, which puts the position error along the ray. At 2 m the depth error is about 2 cm. At 5 m it is about 10 cm. At 10 m it is about 40 cm. One sample is taken every 0.1 s. The camera does not measure velocity, so a constant-velocity Kalman filter estimates it. Process noise is white acceleration of 3 m/s² on each axis, the specific-force limit already in the thrust constraint. If the lead leaves the field of view after the first detection, the filter coasts.
+That paper also fits a dependence on the incidence angle of a flat wall. The lead is not a wall, so that term is not used. The position error lies along the line of sight. At 2 m it is about 2 cm. At 5 m it is about 10 cm. At 10 m it is about 40 cm. One sample is taken every 0.1 s. The velocity given to the follower stays the true lead velocity.
 
 Each drone’s own MPC still reads its true simulator state. Only the follower’s picture of the lead is this estimate. The end-of-run report gives the RMS position and velocity error of the estimate against the true lead. `--depth-seed N` repeats the same noise. `--lidar-seed` is the same switch.
 

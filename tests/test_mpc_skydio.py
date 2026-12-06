@@ -194,6 +194,7 @@ class SkydioFormationTests(unittest.TestCase):
         reference = follower.call_args.args[1]
         np.testing.assert_allclose(reference[:3, 0], position)
         np.testing.assert_allclose(reference[3:6, 0], velocity)
+        np.testing.assert_allclose(velocity, truth[3:6])
         self.assertTrue(np.all(reference[3:6] == velocity[:, None]))
         np.testing.assert_array_equal(reference[6:], 0.)
         self.assertGreater(np.linalg.norm(position - truth[:3]), 1e-4)

@@ -137,11 +137,8 @@ class SkydioFormationSimulation:
             self.leader_estimate = lead_state[:3], lead_state[3:6]
             return self.leader_estimate
         rotation = Rotation.from_euler('xyz', follower_state[6:9])
-        estimate = self.tracker.update(follower_state[:3], rotation, lead_state[:3])
-        if estimate is None:
-            position, velocity = follower_state[:3].copy(), np.zeros(3)
-        else:
-            position, velocity = estimate
+        position, velocity = self.tracker.update(
+            follower_state[:3], rotation, lead_state[:3], lead_state[3:6])
         self.leader_estimate = position, velocity
         self.track_errors.append(np.concatenate((position - lead_state[:3],
                                                  velocity - lead_state[3:6])))
