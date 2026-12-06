@@ -66,7 +66,7 @@ class NonlinearModelTests(unittest.TestCase):
         from drone_control.mpc_skydio import SkydioFormationSimulation
         from drone_control.nonlinear_skydio import nonlinear_controller
 
-        simulation = SkydioFormationSimulation(nonlinear_controller, lidar=False)
+        simulation = SkydioFormationSimulation(nonlinear_controller, depth=False)
         self.assertEqual(simulation.controllers[0].horizon, 12)
         self.assertEqual(simulation.controllers[0].substeps, 2)
         controls = KeyboardLead()

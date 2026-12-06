@@ -6,7 +6,7 @@ import numpy as np
 
 from mpc.four_thrust import ALTITUDE_BOUNDS
 from .keyboard_skydio import MAX_REFERENCE_CLIMB_SPEED, MAX_REFERENCE_SPEED_L1
-from .mpc_skydio import add_lidar_option, add_plot_option, run_formation
+from .mpc_skydio import add_depth_option, add_plot_option, run_formation
 
 
 HELP = ('Left stick moves in the horizontal plane: up is +x and left is +y. '
@@ -130,7 +130,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=HELP)
     parser.add_argument('--seconds', type=float, help='simulation duration (default: until viewer closes)')
     add_plot_option(parser)
-    add_lidar_option(parser)
+    add_depth_option(parser)
     args = parser.parse_args(argv)
     if args.seconds is not None and (not isfinite(args.seconds) or args.seconds <= 0):
         parser.error('--seconds must be positive and finite')
@@ -144,7 +144,7 @@ def main(argv=None):
     try:
         run_formation(seconds=args.seconds, view=True, plot=args.plot,
                       lead_reference=controls.reference,
-                      lidar=not args.no_lidar, lidar_seed=args.lidar_seed)
+                      depth=not args.no_depth, depth_seed=args.depth_seed)
     finally:
         pad.close()
 

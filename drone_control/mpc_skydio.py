@@ -9,9 +9,7 @@ from time import monotonic, sleep
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .lidar_track import (
-    AZIMUTH_SIGMA, ELEVATION_SIGMA, RANGE_SIGMA, LeadLidarTracker,
-)
+from .depth_track import AXIAL_C0, AXIAL_C1, AXIAL_C2, LeadDepthTracker
 from .skydio import SkydioPair
 from mpc.four_thrust import (
     ALTITUDE_BOUNDS, ATTITUDE_RATE_LIMITS, MAX_SPEED_L1,
@@ -81,7 +79,7 @@ def physics_substeps(control_dt, physics_dt):
 class SkydioFormationSimulation:
     """Two independent four-thrust controllers, stepped together in one world."""
 
-    def __init__(self, controller_factory=None, *, lidar=True, lidar_seed=None):
+    def __init__(self, controller_factory=None, *, depth=True, depth_seed=None):
         lead_start, _ = target_trajectory(0.)
         self.plant = SkydioPair(lead_position=lead_start[:, 0], follower_position=FOLLOWER_START)
         self.vehicles = self.plant.lead, self.plant.follower
@@ -94,7 +92,7 @@ class SkydioFormationSimulation:
         self.last_thrusts = tuple(vehicle.hover_thrusts for vehicle in self.vehicles)
         self._recovery = {}
         self._recovering = set()
-        self.tracker = LeadLidarTracker(self.dt, lidar_seed) if lidar else None
+        self.tracker = LeadDepthTracker(self.dt, depth_seed) if depth else None
         self.leader_estimate = None
         self.track_errors = []
         self.tick = 0
@@ -139,7 +137,11 @@ class SkydioFormationSimulation:
             self.leader_estimate = lead_state[:3], lead_state[3:6]
             return self.leader_estimate
         rotation = Rotation.from_euler('xyz', follower_state[6:9])
-        position, velocity = self.tracker.update(follower_state[:3], rotation, lead_state[:3])
+        estimate = self.tracker.update(follower_state[:3], rotation, lead_state[:3])
+        if estimate is None:
+            position, velocity = follower_state[:3].copy(), np.zeros(3)
+        else:
+            position, velocity = estimate
         self.leader_estimate = position, velocity
         self.track_errors.append(np.concatenate((position - lead_state[:3],
                                                  velocity - lead_state[3:6])))
@@ -206,7 +208,7 @@ def _summarize(times, states, thrusts, *, scripted, track_errors=None):
     if track_errors is not None and len(track_errors):
         position_error = np.linalg.norm(track_errors[:, :3], axis=1)
         velocity_error = np.linalg.norm(track_errors[:, 3:], axis=1)
-        print(f'Lidar lead estimate RMS error: {np.sqrt(np.mean(position_error**2)):.3f} m, '
+        print(f'Depth-camera lead estimate RMS error: {np.sqrt(np.mean(position_error**2)):.3f} m, '
               f'{np.sqrt(np.mean(velocity_error**2)):.3f} m/s')
     print(f'Formation reached: {"no" if rendezvous is None else f"{rendezvous:.2f} s"}')
     if len(thrusts):
@@ -228,23 +230,23 @@ def add_plot_option(parser):
                         metavar='FILE', help='save a 3D trajectory plot (default skydio_trajectories.png)')
 
 
-def add_lidar_option(parser):
-    parser.add_argument('--no-lidar', action='store_true',
+def add_depth_option(parser):
+    parser.add_argument('--no-depth', '--no-lidar', action='store_true', dest='no_depth',
                         help="give the follower the lead's true position and velocity")
-    parser.add_argument('--lidar-seed', type=int, default=None,
-                        help='seed the lidar noise (default: nondeterministic)')
+    parser.add_argument('--depth-seed', '--lidar-seed', type=int, default=None, dest='depth_seed',
+                        help='seed the depth-camera noise (default: nondeterministic)')
 
 
 def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None,
-                  controller_factory=None, lidar=True, lidar_seed=None):
+                  controller_factory=None, depth=True, depth_seed=None):
     """Run the same plant and follower with either a scripted or supplied lead reference."""
     if seconds is None and not view:
         raise ValueError('A headless run requires a finite duration')
-    simulation = SkydioFormationSimulation(controller_factory, lidar=lidar, lidar_seed=lidar_seed)
+    simulation = SkydioFormationSimulation(controller_factory, depth=depth, depth_seed=depth_seed)
     if simulation.tracker is not None:
-        print('Follower lidar: VLP-16 range/azimuth/elevation noise, '
-              f'sigma {RANGE_SIGMA:.3f} m, {np.rad2deg(AZIMUTH_SIGMA):.1f} deg, '
-              f'{np.rad2deg(ELEVATION_SIGMA):.2f} deg. Constant-velocity Kalman filter.',
+        print('Follower depth camera: RealSense D435, axial sigma '
+              f'{AXIAL_C0:g} + {AXIAL_C1:g} z + {AXIAL_C2:g} z^2 m. '
+              'Constant-velocity Kalman filter.',
               flush=True)
     states, thrusts = [np.asarray(simulation.observe())], []
     ticks = count() if seconds is None else range(ceil(seconds / simulation.dt))
@@ -278,12 +280,12 @@ def main(argv=None):
     parser.add_argument('--seconds', type=float, default=22., help='simulated duration (default 22 s)')
     parser.add_argument('--view', action='store_true', help='show both drones and their live trails')
     add_plot_option(parser)
-    add_lidar_option(parser)
+    add_depth_option(parser)
     args = parser.parse_args(argv)
     if not isfinite(args.seconds) or args.seconds <= 0:
         parser.error('--seconds must be positive and finite')
     run_formation(seconds=args.seconds, view=args.view, plot=args.plot,
-                  lidar=not args.no_lidar, lidar_seed=args.lidar_seed)
+                  depth=not args.no_depth, depth_seed=args.depth_seed)
 
 
 if __name__ == '__main__':

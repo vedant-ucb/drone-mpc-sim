@@ -84,7 +84,7 @@ class SkydioFormationTests(unittest.TestCase):
     def test_follower_uses_only_current_ground_truth_to_build_reference(self):
         from drone_control.mpc_skydio import FOLLOW_OFFSET, SkydioFormationSimulation
 
-        simulation = SkydioFormationSimulation(lidar=False)
+        simulation = SkydioFormationSimulation(depth=False)
         lead_state, follower_state = simulation.step()
         lead_mpc, follower_mpc = simulation.controllers
         self.assertGreater(np.linalg.norm(lead_state[3:6]), 0.)
@@ -108,7 +108,7 @@ class SkydioFormationTests(unittest.TestCase):
         from drone_control.keyboard_skydio import KeyboardLead
         from drone_control.mpc_skydio import FOLLOW_OFFSET, SkydioFormationSimulation
 
-        simulation, controls = SkydioFormationSimulation(lidar=False), KeyboardLead()
+        simulation, controls = SkydioFormationSimulation(depth=False), KeyboardLead()
         start, _ = simulation.observe()
         for key in 'WWAE':
             controls.on_key(ord(key))
@@ -135,7 +135,7 @@ class SkydioFormationTests(unittest.TestCase):
         from drone_control.keyboard_skydio import KeyboardLead
         from drone_control.mpc_skydio import SkydioFormationSimulation
 
-        simulation, controls = SkydioFormationSimulation(lidar=False), KeyboardLead()
+        simulation, controls = SkydioFormationSimulation(depth=False), KeyboardLead()
         start, _ = simulation.observe()
         for key in 'W' * 20 + 'Q' * 20:
             controls.on_key(ord(key))
@@ -150,7 +150,7 @@ class SkydioFormationTests(unittest.TestCase):
         from drone_control.mpc_skydio import SkydioFormationSimulation
         from mpc.four_thrust import MPCSolveError
 
-        simulation, controls = SkydioFormationSimulation(lidar=False), KeyboardLead()
+        simulation, controls = SkydioFormationSimulation(depth=False), KeyboardLead()
         plant = simulation.plant
         lead_dof = plant.model.body_dofadr[plant.lead.body_id]
         plant.data.qvel[lead_dof] = 5.0
@@ -172,7 +172,7 @@ class SkydioFormationTests(unittest.TestCase):
         from drone_control.mpc_skydio import FOLLOW_OFFSET, SkydioFormationSimulation
         from mpc.four_thrust import target_trajectory
 
-        simulation = SkydioFormationSimulation(lidar=False)
+        simulation = SkydioFormationSimulation(depth=False)
         for _ in range(80):
             lead, follower = simulation.step()
         self.assertAlmostEqual(simulation.plant.data.time, simulation.time)
@@ -184,7 +184,7 @@ class SkydioFormationTests(unittest.TestCase):
     def test_follower_reference_comes_from_the_lidar_estimate(self):
         from drone_control.mpc_skydio import SkydioFormationSimulation
 
-        simulation = SkydioFormationSimulation(lidar=True, lidar_seed=0)
+        simulation = SkydioFormationSimulation(depth=True, depth_seed=0)
         truth, _ = simulation.observe()
         lead_mpc, follower_mpc = simulation.controllers
         with patch.object(lead_mpc, 'command', return_value=simulation.last_thrusts[0]), \
