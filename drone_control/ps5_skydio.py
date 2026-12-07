@@ -5,20 +5,22 @@ from math import isfinite
 import numpy as np
 
 from mpc.four_thrust import ALTITUDE_BOUNDS
-from .keyboard_skydio import MAX_REFERENCE_CLIMB_SPEED, MAX_REFERENCE_SPEED_L1
-from .mpc_skydio import add_depth_option, add_plot_option, run_formation
+from .mpc_skydio import (
+    MAX_REFERENCE_CLIMB_SPEED, MAX_REFERENCE_SPEED_L1,
+    add_depth_option, add_plot_option, run_formation,
+)
 
 
 HELP = ('Left stick moves in the horizontal plane: up is +x and left is +y. '
         'L2 descends and R2 climbs. Hold Cross to stay at the current position. '
         'Close the viewer to finish.')
-DEADZONE = 0.15
+DEADZONE = 0.01
 
 
 def apply_deadzone(value, deadzone=DEADZONE):
     """Rescale a centered axis so the deadzone ends at zero and full travel stays 1."""
     magnitude = abs(float(value))
-    if magnitude < deadzone:
+    if magnitude <= deadzone:
         return 0.0
     return np.sign(value) * (magnitude - deadzone) / (1.0 - deadzone)
 

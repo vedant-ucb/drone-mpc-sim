@@ -199,6 +199,17 @@ class SkydioFormationTests(unittest.TestCase):
         np.testing.assert_array_equal(reference[6:], 0.)
         self.assertGreater(np.linalg.norm(position - truth[:3]), 1e-4)
 
+    def test_teleop_follower_caps_velocity_before_extrapolating(self):
+        from drone_control.mpc_skydio import follower_reference
+
+        position = np.array([0., 0., 3.])
+        velocity = np.array([2., -1., -2.])
+        reference = follower_reference(position, velocity, 0.1, 2, teleop=True)
+        expected_velocity = np.array([1., -0.5, -0.75])
+        np.testing.assert_allclose(reference[3:6, 0], expected_velocity)
+        np.testing.assert_allclose(reference[:3, -1], position + 0.2 * expected_velocity)
+        np.testing.assert_array_equal(velocity, [2., -1., -2.])
+
 
 class DualSenseMappingTests(unittest.TestCase):
     def test_stick_and_triggers_use_the_keyboard_speed_limits(self):
@@ -210,7 +221,10 @@ class DualSenseMappingTests(unittest.TestCase):
         np.testing.assert_allclose(stick_velocity(0, 0, 1, 0, False)[2], -0.75)
         self.assertEqual(np.sum(np.abs(stick_velocity(1, -1, 0, 0, False)[:2])), 1.5)
         np.testing.assert_array_equal(stick_velocity(1, -1, 0, 1, True), np.zeros(3))
-        np.testing.assert_array_equal(stick_velocity(0.1, -0.1, 0, 0, False), np.zeros(3))
+        np.testing.assert_array_equal(stick_velocity(0.01, -0.01, 0, 0, False), np.zeros(3))
+        np.testing.assert_array_equal(stick_velocity(-0.009, 0.009, 0, 0, False), np.zeros(3))
+        np.testing.assert_allclose(stick_velocity(0.02, -0.02, 0, 0, False),
+                                   np.array([1.5, -1.5, 0]) * (0.01 / 0.99))
 
     def test_reference_advances_with_the_held_stick(self):
         from drone_control.ps5_skydio import GamepadLead

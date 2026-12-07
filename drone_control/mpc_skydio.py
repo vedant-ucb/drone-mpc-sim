@@ -19,10 +19,18 @@ from visualize import draw_formation_trails, save_formation_paths
 
 FOLLOW_OFFSET = np.zeros(3)
 FOLLOWER_START = np.array([0., -2., 1.])
+MAX_REFERENCE_SPEED_L1 = 1.5  # Horizontal teleop reference, in m/s.
+MAX_REFERENCE_CLIMB_SPEED = 0.75  # Teleop reference in either vertical direction, in m/s.
 
 
-def follower_reference(lead_position, lead_velocity, dt, horizon):
+def follower_reference(lead_position, lead_velocity, dt, horizon, *, teleop=False):
     """Extrapolate from one current lead observation, assuming constant velocity."""
+    if teleop:
+        lead_velocity = np.array(lead_velocity, dtype=float, copy=True)
+        horizontal_speed = np.linalg.norm(lead_velocity[:2], ord=1)
+        lead_velocity[:2] /= max(1., horizontal_speed / MAX_REFERENCE_SPEED_L1)
+        lead_velocity[2] = np.clip(lead_velocity[2], -MAX_REFERENCE_CLIMB_SPEED,
+                                   MAX_REFERENCE_CLIMB_SPEED)
     elapsed = dt * np.arange(horizon + 1)
     reference = np.zeros((12, horizon + 1))
     reference[:3] = (lead_position - FOLLOW_OFFSET)[:, None] + lead_velocity[:, None] * elapsed
@@ -148,9 +156,10 @@ class SkydioFormationSimulation:
         lead_mpc, follower_mpc = self.controllers
         lead_state, follower_state = self.observe()
         lead_position, lead_velocity = self._leader_observation(lead_state, follower_state)
-        follower_ref = follower_reference(lead_position, lead_velocity,
-                                          follower_mpc.dt, follower_mpc.horizon)
         interactive = lead_reference is not None
+        follower_ref = follower_reference(lead_position, lead_velocity,
+                                          follower_mpc.dt, follower_mpc.horizon,
+                                          teleop=interactive)
         if lead_reference is None:
             lead_ref = reference_for_horizon(self.time, self.dt, lead_mpc.horizon)
         else:

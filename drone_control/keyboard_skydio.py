@@ -6,7 +6,10 @@ from queue import Empty, SimpleQueue
 import numpy as np
 
 from mpc.four_thrust import ALTITUDE_BOUNDS
-from .mpc_skydio import add_depth_option, add_plot_option, run_formation
+from .mpc_skydio import (
+    MAX_REFERENCE_CLIMB_SPEED, MAX_REFERENCE_SPEED_L1,
+    add_depth_option, add_plot_option, run_formation,
+)
 
 
 KEY_HELP = ('Tap W/S to move along +/-x, A/D along +/-y, Q/E to descend/climb, '
@@ -19,8 +22,6 @@ NUDGES = {
     ord('Q'): (0., 0., -0.25),
     ord('E'): (0., 0., 0.25),
 }
-MAX_REFERENCE_SPEED_L1 = 1.5  # m/s, leaves room for tracking transients below the MPC bound.
-MAX_REFERENCE_CLIMB_SPEED = 0.75  # m/s in either vertical direction.
 
 
 class KeyboardLead:
@@ -57,7 +58,7 @@ class KeyboardLead:
 
         position = lead_state[:3]
         delta = self._waypoint - position
-        travel_time = max(np.linalg.norm(delta, ord=1) / MAX_REFERENCE_SPEED_L1,
+        travel_time = max(np.linalg.norm(delta[:2], ord=1) / MAX_REFERENCE_SPEED_L1,
                           abs(delta[2]) / MAX_REFERENCE_CLIMB_SPEED)
         reference = np.zeros((12, horizon + 1))
         reference[:3] = self._waypoint[:, None]
