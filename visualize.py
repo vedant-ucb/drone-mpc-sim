@@ -62,6 +62,18 @@ def draw_formation_trails(scene, positions):
             scene.ngeom += 1
 
 
+def draw_goal(scene, goal):
+    """Append a translucent green sphere at the evader's goal."""
+    import mujoco
+
+    if scene.ngeom >= scene.maxgeom:
+        return
+    mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE,
+                        np.array([0.4, 0., 0.]), np.asarray(goal, dtype=float), np.eye(3).ravel(),
+                        np.array([0.15, 0.7, 0.25, 0.45], dtype=np.float32))
+    scene.ngeom += 1
+
+
 def save_formation_paths(positions, path):
     """Save both measured center-of-mass trajectories as a 3D figure."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg

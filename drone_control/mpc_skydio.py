@@ -15,7 +15,7 @@ from mpc.four_thrust import (
     ALTITUDE_BOUNDS, ATTITUDE_RATE_LIMITS, MAX_SPEED_L1,
     FourThrustMPC, MPCSolveError, reference_for_horizon, target_trajectory,
 )
-from visualize import draw_formation_trails, save_formation_paths
+from visualize import draw_formation_trails, draw_goal, save_formation_paths
 
 FOLLOW_OFFSET = np.zeros(3)
 FOLLOWER_START = np.array([0., -2., 1.])
@@ -244,11 +244,17 @@ def add_depth_option(parser):
 
 
 def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None,
-                  controller_factory=None, depth=True, depth_seed=None):
-    """Run the same plant and follower with either a scripted or supplied lead reference."""
+                  controller_factory=None, depth=True, depth_seed=None, simulation=None):
+    """Run the same plant and follower with either a scripted or supplied lead reference.
+
+    A supplied ``simulation`` brings its own controllers and sensor settings, and
+    ends the run early by setting ``done``.
+    """
     if seconds is None and not view:
         raise ValueError('A headless run requires a finite duration')
-    simulation = SkydioFormationSimulation(controller_factory, depth=depth, depth_seed=depth_seed)
+    scripted = lead_reference is None and simulation is None
+    if simulation is None:
+        simulation = SkydioFormationSimulation(controller_factory, depth=depth, depth_seed=depth_seed)
     if simulation.tracker is not None:
         print('Follower depth camera: RealSense D435, axial sigma '
               f'{AXIAL_C0:g} + {AXIAL_C1:g} z + {AXIAL_C2:g} z^2 m. '
@@ -268,13 +274,17 @@ def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None
                 positions.append(states[-1][:, :3])
                 with window.lock():
                     draw_formation_trails(window.user_scn, positions)
+                    if getattr(simulation, 'goal', None) is not None:
+                        draw_goal(window.user_scn, simulation.goal)
                 window.sync()
                 delay = simulation.dt - (monotonic() - started)
                 if delay > 0:
                     sleep(delay)
+            if getattr(simulation, 'done', False):
+                break
     states = np.array(states)
     _summarize(simulation.dt * np.arange(len(states)), states, np.array(thrusts),
-               scripted=lead_reference is None,
+               scripted=scripted,
                track_errors=np.array(simulation.track_errors) if simulation.track_errors else None)
     if plot is not None:
         save_formation_paths(states[:, :, :3], plot)
