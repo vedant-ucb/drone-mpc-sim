@@ -106,7 +106,7 @@ class ThrustPlanner:
                 D_i = w.evade_capture_rad + w.evade_capture_rad_margin + w.rad_grow * (i+1) * self.dt
                 e = nxt[0:3] - self._other[0:3, i+1]
                 problem.subject_to(ca.sumsqr(e) + evade_slack[i] >= D_i**2)
-                cost += w.slack_weight * ca.sumsqr(evade_slack[i])
+                cost += w.slack_weight * evade_slack[i]
                 problem.subject_to(evade_slack[i] >= 0)
             if w.evade:
                 cost += w.evade / (distance2 + w.evade_pad)
