@@ -16,6 +16,18 @@ Only the opponent's present state is used, as in GamePlayer: no plans, goals or
 commands are shared (vedant_notes.md, rule 1). With a single candidate this
 player is exactly GamePlayer with that candidate's weights.
 
+Levels of reasoning (``level``):
+  1  (default) each candidate opponent reacts to this player's actual last plan,
+     exactly as in GamePlayer;
+  2  each candidate opponent reacts to what IT would predict this player does:
+     this player's best response, as the opponent imagines it (the role's default
+     GamePlayer weights; an evader's goal guessed from its heading, as a nominal
+     pursuer would), to the opponent's previously predicted path. One extra solve
+     per step. Why it matters: a pursuer that knows the evader's true cost and goal
+     but reasons at level 1 predicts the evader flying past it toward the goal, so
+     it waits in front of the evader; the real evader expects to be charged and
+     backs off, and the pursuer never closes in (mpc/yedil/README.md).
+
 A candidate is ``Candidate(weights, goal)``. ``goal`` is the opponent's goal as
 the player believes it: ``None`` (no goal, e.g. a pursuer), ``'heading'``
 (guessed from the opponent's velocity, GamePlayer's rule) or a fixed point.
@@ -65,17 +77,20 @@ class EstimatingGamePlayer:
     GamePlayer weights for the role). candidates: list of Candidate (default:
     evader_candidates() for a pursuer, pursuer_candidates() for an evader).
     lag: steps ahead at which predictions are scored. decay: forgetting factor
-    per step for the accumulated prediction errors.
+    per step for the accumulated prediction errors. level: 1 or 2 (module docstring).
     """
 
     def __init__(self, role, own_parameters, opponent_parameters, *, v_max, opponent_v_max,
-                 goal=None, dt=0.1, horizon=25, weights=None, candidates=None, lag=5, decay=0.8):
+                 goal=None, dt=0.1, horizon=25, weights=None, candidates=None, lag=5, decay=0.8,
+                 level=1):
         if role not in ('pursuer', 'evader'):
             raise ValueError("role must be 'pursuer' or 'evader'")
         if role == 'evader' and goal is None:
             raise ValueError('The evader needs a goal')
         if not 1 <= lag <= horizon:
             raise ValueError('lag must be between 1 and the horizon')
+        if level not in (1, 2):
+            raise ValueError('level must be 1 or 2')
         self.role = role
         self.goal = None if goal is None else np.asarray(goal, dtype=float)
         if weights is None:
@@ -88,7 +103,15 @@ class EstimatingGamePlayer:
         self.planner = ThrustPlanner(weights, **own_parameters, v_max=v_max, dt=dt, horizon=horizon)
         self.models = [ThrustPlanner(c.weights, **opponent_parameters, v_max=opponent_v_max,
                                      dt=dt, horizon=horizon) for c in self.candidates]
-        self.lag, self.decay, self.dt = lag, decay, dt
+        self.lag, self.decay, self.dt, self.level = lag, decay, dt, level
+        # Level 2: this player as the opponent imagines it (the role's default weights).
+        self.belief = None
+        if level == 2:
+            nominal = PURSUER_WEIGHTS if role == 'pursuer' else EVADER_WEIGHTS
+            self.belief = ThrustPlanner(nominal, **own_parameters, v_max=v_max, dt=dt, horizon=horizon)
+            self._belief_thrust = self.belief.hover.copy()
+        self.belief_failures = 0
+        self._last_prediction = None
         self.errors = np.zeros(len(self.candidates))
         self.choice = 0
         self.choices = []      # the candidate used at every step
@@ -130,12 +153,26 @@ class EstimatingGamePlayer:
             self.errors = self.decay * self.errors + miss
             self.choice = int(np.argmin(self.errors))
 
-        # 2. Every candidate predicts the opponent's best response to this player's last plan.
+        # 2. Every candidate predicts the opponent's best response to this player's path: its
+        #    actual last plan (level 1) or the plan the opponent would expect from it (level 2).
+        against = own_path
+        if self.level == 2:
+            if self._last_prediction is None:
+                expected = np.repeat(opponent_state[:3, None], horizon + 1, axis=1)
+            else:
+                expected = np.hstack((self._last_prediction[:, 1:], self._last_prediction[:, -1:]))
+            guess = heading_intent(own_state) if self.role == 'evader' else None
+            try:
+                self._belief_thrust, imagined = self.belief.plan(own_state, expected, self._belief_thrust, guess)
+                against = imagined[:3]
+            except MPCSolveError:
+                self.belief_failures += 1
+                self.belief.reset()
         paths = []
         for i, (candidate, model) in enumerate(zip(self.candidates, self.models)):
             try:
                 self._opponent_thrust[i], predicted = model.plan(
-                    opponent_state, own_path, self._opponent_thrust[i],
+                    opponent_state, against, self._opponent_thrust[i],
                     self._goal_for(candidate, opponent_state))
                 paths.append(predicted[:3])
             except MPCSolveError:
@@ -145,6 +182,8 @@ class EstimatingGamePlayer:
         self._pending.append(np.array([p[:, self.lag] for p in paths]))
         self._pending = self._pending[-self.lag:]
         self.choices.append(self.choice)
+
+        self._last_prediction = paths[self.choice]
 
         # 3. Best response to the currently best-scoring candidate's prediction.
         thrust, planned = self.planner.plan(own_state, paths[self.choice], previous_thrust, self.goal)

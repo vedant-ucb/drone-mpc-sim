@@ -83,6 +83,35 @@ class EstimatingGamePlayerTests(unittest.TestCase):
         self.assertEqual(thrust.shape, (4,))
         self.assertTrue(np.isfinite(thrust).all())
 
+    def test_level_two_flies_both_roles(self):
+        from mpc.estimating_game import EstimatingGamePlayer
+
+        lead, follower, evader, pursuer = parameters()
+        chaser = EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2., level=2)
+        runner = EstimatingGamePlayer('evader', lead, follower, v_max=2., opponent_v_max=3.,
+                                      goal=(-6., -5., 2.), level=2)
+        for player, own, other in ((chaser, pursuer, evader), (runner, evader, pursuer)):
+            thrust = player.planner.hover.copy()
+            for _ in range(3):
+                thrust = player.command(own, other, thrust)
+                self.assertTrue(np.isfinite(thrust).all())
+            self.assertEqual(player.belief_failures, 0)
+
+    def test_level_two_predicts_against_the_imagined_plan(self):
+        from mpc.estimating_game import Candidate, EstimatingGamePlayer
+        from mpc.game_theoretic import EVADER_WEIGHTS
+
+        lead, follower, evader, pursuer = parameters()
+        player = EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2.,
+                                      candidates=[Candidate(EVADER_WEIGHTS, 'heading')], level=2)
+        n = player.planner.horizon
+        imagined = np.full((12, n + 1), 7.)
+        seen = []
+        player.belief.plan = lambda s, o, p, g=None: (p, imagined)
+        player.models[0].plan = lambda s, o, p, g=None: (seen.append(o.copy()) or p, np.zeros((12, n + 1)))
+        player.command(pursuer, evader, player.planner.hover)
+        np.testing.assert_allclose(seen[0], imagined[:3])
+
     def test_rejects_bad_settings(self):
         from mpc.estimating_game import EstimatingGamePlayer
 
@@ -91,6 +120,8 @@ class EstimatingGamePlayerTests(unittest.TestCase):
             EstimatingGamePlayer('evader', lead, follower, v_max=2., opponent_v_max=3.)  # no goal
         with self.assertRaises(ValueError):
             EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2., candidates=[])
+        with self.assertRaises(ValueError):
+            EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2., level=3)
 
 
 if __name__ == '__main__':

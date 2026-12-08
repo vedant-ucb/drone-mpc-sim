@@ -26,33 +26,54 @@ Default candidates:
 | evader (models the pursuer) | pursuit weight 0.3 / 1 / 3 x terminal weight 5 / 20 |
 
 Custom candidates: `EstimatingGamePlayer(..., candidates=[Candidate(weights, goal), ...])`.
+
+### Level of reasoning (`level=1` or `level=2`)
+
+To predict the opponent, the drone imagines the opponent planning. The question is what
+that imagined opponent is reacting to:
+
+- **level 1** (default, as in `GamePlayer`): to this drone's *actual* last plan;
+- **level 2**: to what the *opponent expects* this drone to do. The drone first plans
+  itself as the opponent would imagine it (the role's default `GamePlayer` weights; an
+  evader's goal guessed from its heading), then predicts the opponent's response to
+  that. One extra IPOPT solve per step.
+
+Why it matters: the opponent cannot see this drone's plan, so it acts on its *belief*
+about this drone. Level 1 ignores that. A pursuer that knew the evader's true cost and
+goal but reasoned at level 1 predicted the evader flying past it toward the goal, so it
+waited about 0.9 m in front of the evader, on the evader-goal line. The real evader
+expected to be charged and backed off, so they drifted until time ran out (0 captures
+in 8 games for the default evader). At level 2 the same pursuer captured 5 of 8.
 Cost: one extra IPOPT solve per candidate per step (6 candidates is about 3-5x slower than `GamePlayer`).
 
 ## Run it
 
 ```sh
-python -m drone_control.pursuit --evader game --pursuer game-est --view   # estimating pursuer
-python -m drone_control.pursuit --evader game-est --pursuer game --view   # estimating evader
+python -m drone_control.pursuit --evader game --pursuer game-est2 --view   # estimating pursuer, level 2
+python -m drone_control.pursuit --evader game-est2 --pursuer game --view   # estimating evader, level 2
+python -m drone_control.pursuit --evader game --pursuer game-est --view    # level 1
 python -m unittest tests.test_estimating_game
 ```
 
 ## Study: `estimator_study.py`
 
 ```sh
-python -m mpc.yedil.estimator_study            # 360 games, ~1.5 h on 12 workers -> out_estimator_study.csv
-python -m mpc.yedil.estimator_study --report   # tables from the CSV
+python -m mpc.yedil.estimator_study            # 568 games, ~2.5 h on 12 workers -> out_estimator_study.csv
+python -m mpc.yedil.estimator_study --report   # tables from the CSV (finished games are skipped on rerun)
 ```
 
 The project's pursuit world (`drone_control/pursuit.py`), MuJoCo Skydio X2, depth-sensor
 observation of the evader on, evader 2 m/s, pursuer 3 m/s, 22 s per game. Each cell is
 8 games: 4 evader goals x 2 sensor-noise seeds. Information levels of the tested drone:
 
-- **nominal**: `GamePlayer` as it is (one fixed guess)
-- **oracle**: knows the opponent's true weights (and a pursuer the evader's true goal)
-- **estimator**: `EstimatingGamePlayer` with the default candidates
+- **nominal**: `GamePlayer` as it is (one fixed guess, level 1)
+- **oracle**: knows the opponent's true weights (a pursuer also the evader's true goal), level 1
+- **estimator**: `EstimatingGamePlayer` with the default candidates, level 1
+- **oracle2**, **estimator2**: the same at level 2
 
-The opponent plays its true cost with the nominal guess about the tested drone.
-Cells are captured / reached goal / timeout.
+The opponent plays its true cost as a nominal `GamePlayer`. Cells are captured /
+reached goal / timeout; "true pick" is the share of steps the estimator used the
+candidate equal to the real opponent.
 
 **Side A, the pursuer is tested** (columns: the real evader; cautious = evasion 3.2,
 reckless = 0.2, eager = goal pull 10)
@@ -62,7 +83,9 @@ reckless = 0.2, eager = goal pull 10)
 | nominal | 3/0/5 | 3/0/5 | 2/0/6 | 2/1/5 | 10/1/21 |
 | oracle | 0/0/8 | 0/0/8 | 1/0/7 | 1/0/7 | 2/0/30 |
 | estimator | 3/0/5 | 4/1/3 | 1/3/4 | 4/1/3 | 12/5/15 |
-| picked the true model | 18% | 27% | 30% | 4% | |
+| oracle2 | 5/0/3 | 5/0/3 | 3/0/5 | 1/0/7 | 14/0/18 |
+| **estimator2** | 4/0/4 | 5/0/3 | 3/1/4 | 4/1/3 | **16/2/14** |
+| true pick (estimator / estimator2) | 18% / 17% | 27% / 32% | 30% / 35% | 4% / 7% | |
 
 **Side B, the evader is tested** (columns: the real pursuer; gentle = pursuit 0.3 /
 terminal 5, aggressive = pursuit 3)
@@ -72,31 +95,45 @@ terminal 5, aggressive = pursuit 3)
 | nominal | 3/0/5 | 1/3/4 | 8/0/0 | 12/3/9 |
 | oracle | 3/0/5 | 0/2/6 | 7/0/1 | 10/2/12 |
 | estimator | 3/1/4 | 0/3/5 | 6/0/2 | 9/4/11 |
-| picked the true model | 6% | 43% | 13% | |
+| oracle2 | 6/1/1 | 1/7/0 | 4/2/2 | 11/10/3 |
+| **estimator2** | 3/3/2 | 0/8/0 | 6/1/1 | **9/12/3** |
+| true pick (estimator / estimator2) | 6% / 9% | 43% / 87% | 13% / 14% | |
 
-**Side C, both drones at the same level** (all 4 evader x 3 pursuer types, 96 games each):
-both nominal 39/18/39, both estimator 46/18/32. Picked the true model: pursuer 22%, evader 24%.
+**Side C, both drones at the same level** (all 4 evader x 3 pursuer types, 96 games each)
 
-No solver failures in any of the 360 games.
+| both drones | captured | reached | timeout |
+|---|---|---|---|
+| nominal | 39 | 18 | 39 |
+| estimator | 46 | 18 | 32 |
+| estimator2 | 27 | 51 | 18 |
 
-### What it shows (and does not)
+True pick in side C: estimator pursuer 22% / evader 24%; estimator2 pursuer 22% / evader 37%.
+No solver failures in any of the 568 games.
 
-- **The estimator does not clearly beat `GamePlayer` here.** The estimating pursuer
-  captures a little more (12 vs 10 of 32) but also lets the evader reach its goal more
-  often (5 vs 1); the estimating evader is captured a little less (9 vs 12 of 24).
-  Both-estimator games end in capture more often (46 vs 39 of 96). With 8 games per
-  cell, differences of a few games are within noise.
-- **It rarely identifies the "true" model** (4-43% of steps). Several candidates
-  predict almost the same short-term motion, and the score rewards prediction
-  accuracy, not the right label.
-- **Knowing the evader's true cost and goal made the pursuer worse** (oracle: 2
-  captures, 30 timeouts). Not investigated yet. A likely cause: the pursuer then
-  predicts the evader flying straight to its goal, while the real evader also dodges
-  (its 1/d^2 term and radius constraint), so planning against the "correct" model
-  leaves it a step behind. This is worth checking before drawing conclusions.
-- 22 s is short for this geometry: most games time out at every information level.
+### What it shows
+
+- **Level 2 is what makes the estimator pay off, for both roles.**
+  - Pursuer: estimator2 captures 16 of 32 vs 10 for `GamePlayer` and 12 for the level-1
+    estimator, and still lets the evader reach its goal only twice.
+  - Evader: estimator2 reaches its goal 12 of 24 times vs 3 for `GamePlayer` and 4 for
+    the level-1 estimator, while being caught no more often (9 vs 12).
+- **Level 2 fixes the "oracle" puzzle.** Knowing the true cost at level 1 made the
+  pursuer worse (2 captures of 32; it waited in front of the evader, see above); at
+  level 2 it captures 14 of 32. Knowing the opponent's cost is not enough: you also need
+  what the opponent believes about you.
+- **When both drones reason at level 2, the evader gains most** (51 of 96 reach the goal
+  vs 18 at level 1). Not investigated yet why the pursuer's extra level does not
+  offset the evader's; the level-2 pursuer was only tested against level-1 evaders
+  in side A.
+- **The estimator still rarely names the "true" model** (4-37% of steps, except 87% for
+  the level-2 evader against the gentle pursuer): several candidates predict almost the
+  same short-term motion, and the score rewards prediction accuracy, not the label.
+- Caveats: 8 games per cell, so differences of 1-3 games are within noise; the large
+  effects (side B reaches 12 vs 3-4, side C reaches 51 vs 18, side A oracle 2 vs 14)
+  are well outside it. One geometry (fixed starts, 4 goals), 22 s games, evader slower
+  than the pursuer.
 
 The same idea was tested more extensively on a separate 12-state SLSQP implementation
-(900 games: pursuer, evader and both estimating, vs an oracle): there the estimator
-matched the oracle when one side estimated and cost about 5% of captures (2% of target
-denials) when both did.
+(900 games: pursuer, evader and both estimating, vs an oracle, level 1): there the
+estimator matched the oracle when one side estimated and cost about 5% of captures (2%
+of target denials) when both did.
