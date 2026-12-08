@@ -27,6 +27,10 @@ class Weights:
     pursue_smooth: float = 0.3
     evade: float = 0.
     evade_pad: float = 0.25
+    evade_capture_rad: float = 0.4
+    evade_capture_rad_margin: float = 0.4
+    rad_grow: float = 0.3
+    slack_weight: float = 0.0 # Weight for slack variables in evade constraint
     goal: float = 0.
     goal_end: float = 0.
     goal_pad: float = 0.1
@@ -64,6 +68,8 @@ class ThrustPlanner:
         x = problem.variable(12, n + 1)
         u = problem.variable(4, n)  # Thrust deviation from hover, in hover units.
         slack = problem.variable(3, n)
+        if w.slack_weight:
+            evade_slack = problem.variable(1, n)  # Slack variable for a radius-based constraint
         self._initial = problem.parameter(12)
         self._other = problem.parameter(3, n + 1)
         self._goal = problem.parameter(3)
@@ -95,6 +101,13 @@ class ThrustPlanner:
             distance2 = ca.sumsqr(nxt[0:3] - self._other[:, i + 1])
             if w.pursue:
                 cost += w.pursue * (ca.sqrt(distance2 + w.pursue_smooth**2) - w.pursue_smooth)
+            if w.slack_weight:
+                # Radius constraint to stay away from radius r = CAPTURE_RADIUS (this constraint is made soft to preserve feasibility)
+                D_i = w.evade_capture_rad + w.evade_capture_rad_margin + w.rad_grow * (i+1) * self.dt
+                e = nxt[0:3] - self._other[0:3, i+1]
+                problem.subject_to(ca.sumsqr(e) + evade_slack[i] >= D_i**2)
+                cost += w.slack_weight * ca.sumsqr(evade_slack[i])
+                problem.subject_to(evade_slack[i] >= 0)
             if w.evade:
                 cost += w.evade / (distance2 + w.evade_pad)
             if w.goal:

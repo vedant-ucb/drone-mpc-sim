@@ -20,7 +20,7 @@ import numpy as np
 from mpc.thrust_planner import ThrustPlanner, Weights
 
 PURSUER_WEIGHTS = Weights(pursue=1.0, pursue_end=20.)
-EVADER_WEIGHTS = Weights(evade=0.8, evade_pad=0.25, goal=0.3, goal_end=3., goal_pad=1.)
+EVADER_WEIGHTS = Weights(evade=0.8, evade_pad=0.25, goal=3., goal_end=5., goal_pad=1., slack_weight=1e3)
 
 INTENT_DISTANCE = 4.0  # m ahead along the observed velocity (game.py "heading")
 INTENT_MIN_SPEED = 0.2  # m/s
