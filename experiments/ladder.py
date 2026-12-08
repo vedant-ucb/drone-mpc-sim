@@ -3,6 +3,7 @@
     python -m experiments.ladder pilot     # calibrate difficulty with the MPC baseline only
     python -m experiments.ladder run       # full experiment
     python -m experiments.ladder_report    # tables from the saved runs
+    python -m experiments.ladder_plots     # figures in results/ladder/
 
 Every pursuer rung from ``hold`` up uses one solver, cost, limits and horizon.
 Only the prediction of the evader changes. The evader side does the same.
@@ -154,7 +155,8 @@ def make_evader_brain(kind, sim, lead, follower, goal, speed):
     return player
 
 
-def fly(job):
+def fly(job, trace=None):
+    """Fly one encounter. ``trace`` (a list) collects (evader, follower) positions."""
     side, mine, other, speed, index = job
     start, goal = scenario(index)
     chaser_kind, evader_kind = (mine, other) if side == 'pursuer' else (other, mine)
@@ -179,9 +181,13 @@ def fly(job):
                                     opponent_weights=DIRECT_WEIGHTS, opponent_v_max=speed)
 
     positions, views = [sim.observe()[0][:3]], []
+    if trace is not None:
+        trace.append([s[:3].copy() for s in sim.observe()])
     while sim.time < SECONDS - 1e-9:
         sim.step()
         positions.append(sim.observe()[0][:3])
+        if trace is not None:
+            trace.append([s[:3].copy() for s in sim.observe()])
         if side == 'pursuer' and chaser_kind != 'lqr':
             views.append(sim.chaser.opponent_forecast[:, 10].copy())
         if sim.capture_time is not None or sim.goal_time is not None:
