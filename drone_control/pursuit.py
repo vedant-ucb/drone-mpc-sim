@@ -11,6 +11,7 @@ import numpy as np
 
 from mpc.evader import DirectEvader, ReactiveEvader
 from mpc.four_thrust import MPCSolveError, reference_for_horizon
+from mpc.estimating_game import EstimatingGamePlayer
 from mpc.game_theoretic import GamePlayer
 from .held_keys import MAX_SPEED, SPEED_CEILING
 from .keyboard_skydio import KEY_HELP, keyboard_controls
@@ -21,12 +22,20 @@ from .mpc_skydio import (
 from .position_control import PositionController
 from .ps5_skydio import HELP as PS5_HELP, GamepadLead, PygameDualSense
 
-EVADER_MODES = ('fixed', 'keyboard', 'ps5', 'mpc', 'mpc-reactive', 'game')
-PURSUER_MODES = ('position', 'mpc', 'game')
-GOAL_MODES = ('mpc', 'mpc-reactive', 'game')  # Evaders that fly to a goal.
+GAME_MODES = ('game', 'game-est', 'game-est2')  # game-est2: game-est reasoning one level deeper.
+EVADER_MODES = ('fixed', 'keyboard', 'ps5', 'mpc', 'mpc-reactive') + GAME_MODES
+PURSUER_MODES = ('position', 'mpc') + GAME_MODES
+GOAL_MODES = ('mpc', 'mpc-reactive') + GAME_MODES  # Evaders that fly to a goal.
 DEFAULT_GOAL = (-6., -5., 2.)
 CAPTURE_RADIUS = 0.4  # m
 GOAL_RADIUS = 0.4  # m
+
+
+def game_player(mode, *args, **options):
+    """GamePlayer for 'game', EstimatingGamePlayer at level 1 or 2 for 'game-est' / 'game-est2'."""
+    if mode == 'game':
+        return GamePlayer(*args, **options)
+    return EstimatingGamePlayer(*args, **options, level=2 if mode == 'game-est2' else 1)
 
 
 def closest_approach(before, after):
@@ -56,14 +65,14 @@ class PursuitSimulation(SkydioFormationSimulation):
         if evader in ('mpc', 'mpc-reactive'):
             kind = DirectEvader if evader == 'mpc' else ReactiveEvader
             self.evader = kind(lead, goal, v_max=evader_speed, dt=self.dt)
-        elif evader == 'game':
-            self.evader = GamePlayer('evader', lead, follower, v_max=evader_speed,
-                                     opponent_v_max=pursuer_speed, goal=goal, dt=self.dt)
+        elif evader in GAME_MODES:  # game-est learns the pursuer's cost online.
+            self.evader = game_player(evader, 'evader', lead, follower, v_max=evader_speed,
+                                      opponent_v_max=pursuer_speed, goal=goal, dt=self.dt)
         if pursuer == 'position':
             self.chaser = PositionController(**follower, dt=self.dt)
-        elif pursuer == 'game':
-            self.chaser = GamePlayer('pursuer', follower, lead, v_max=pursuer_speed,
-                                     opponent_v_max=evader_speed, dt=self.dt)
+        elif pursuer in GAME_MODES:  # game-est learns the evader's cost online.
+            self.chaser = game_player(pursuer, 'pursuer', follower, lead, v_max=pursuer_speed,
+                                      opponent_v_max=evader_speed, dt=self.dt)
 
         self.capture_time = self.goal_time = None
         self.solve_failures = [0, 0]
@@ -98,7 +107,7 @@ class PursuitSimulation(SkydioFormationSimulation):
     def _pursuer_thrust(self, own, evader_state):
         if self.pursuer_mode == 'position':
             return self.chaser.command(own, evader_state[:3])
-        if self.pursuer_mode == 'game':
+        if self.pursuer_mode in GAME_MODES:
             return self._planned(1, self.chaser, own, evader_state)
         mpc = self.controllers[1]
         reference = follower_reference(evader_state[:3], evader_state[3:6], mpc.dt, mpc.horizon,
