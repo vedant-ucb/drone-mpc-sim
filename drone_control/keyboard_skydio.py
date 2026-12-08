@@ -6,6 +6,7 @@ from queue import Empty, SimpleQueue
 import numpy as np
 
 from mpc.four_thrust import ALTITUDE_BOUNDS
+from .held_keys import HELP as HELD_HELP, MAX_SPEED, HeldKeyboardLead, macos_key_reader
 from .mpc_skydio import (
     MAX_REFERENCE_CLIMB_SPEED, MAX_REFERENCE_SPEED_L1,
     add_depth_option, add_plot_option, run_formation,
@@ -70,6 +71,19 @@ class KeyboardLead:
         return reference
 
 
+def keyboard_controls(max_speed=MAX_SPEED):
+    """Return (reference, key_callback): hold-to-accelerate, or taps without permission."""
+    read_keys = macos_key_reader()
+    if read_keys is not None:
+        print(HELD_HELP, flush=True)
+        return HeldKeyboardLead(read_keys, max_speed).reference, None
+    print('Hold-to-accelerate is off: held keys cannot be read. On macOS, allow this terminal app '
+          'under System Settings > Privacy & Security > Input Monitoring, then quit and reopen it.\n'
+          'Using tap controls. ' + KEY_HELP, flush=True)
+    controls = KeyboardLead()
+    return controls.reference, controls.on_key
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=KEY_HELP)
     parser.add_argument('--seconds', type=float, help='simulation duration (default: until viewer closes)')
@@ -78,10 +92,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.seconds is not None and (not isfinite(args.seconds) or args.seconds <= 0):
         parser.error('--seconds must be positive and finite')
-    controls = KeyboardLead()
-    print(KEY_HELP, flush=True)
+    reference, key_callback = keyboard_controls()
     run_formation(seconds=args.seconds, view=True, plot=args.plot,
-                  lead_reference=controls.reference, key_callback=controls.on_key,
+                  lead_reference=reference, key_callback=key_callback,
                   depth=not args.no_depth, depth_seed=args.depth_seed)
 
 

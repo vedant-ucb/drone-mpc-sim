@@ -23,12 +23,18 @@ MAX_REFERENCE_SPEED_L1 = 1.5  # Horizontal teleop reference, in m/s.
 MAX_REFERENCE_CLIMB_SPEED = 0.75  # Teleop reference in either vertical direction, in m/s.
 
 
-def follower_reference(lead_position, lead_velocity, dt, horizon, *, teleop=False):
+def teleop_speed(reference):
+    """Horizontal speed cap of a teleop source, shared with the follower's forecast."""
+    return getattr(getattr(reference, '__self__', None), 'max_speed', MAX_REFERENCE_SPEED_L1)
+
+
+def follower_reference(lead_position, lead_velocity, dt, horizon, *, teleop=False,
+                       max_speed=MAX_REFERENCE_SPEED_L1):
     """Extrapolate from one current lead observation, assuming constant velocity."""
     if teleop:
         lead_velocity = np.array(lead_velocity, dtype=float, copy=True)
         horizontal_speed = np.linalg.norm(lead_velocity[:2], ord=1)
-        lead_velocity[:2] /= max(1., horizontal_speed / MAX_REFERENCE_SPEED_L1)
+        lead_velocity[:2] /= max(1., horizontal_speed / max_speed)
         lead_velocity[2] = np.clip(lead_velocity[2], -MAX_REFERENCE_CLIMB_SPEED,
                                    MAX_REFERENCE_CLIMB_SPEED)
     elapsed = dt * np.arange(horizon + 1)
@@ -159,7 +165,8 @@ class SkydioFormationSimulation:
         interactive = lead_reference is not None
         follower_ref = follower_reference(lead_position, lead_velocity,
                                           follower_mpc.dt, follower_mpc.horizon,
-                                          teleop=interactive)
+                                          teleop=interactive,
+                                          max_speed=teleop_speed(lead_reference))
         if lead_reference is None:
             lead_ref = reference_for_horizon(self.time, self.dt, lead_mpc.horizon)
         else:
@@ -174,14 +181,15 @@ class SkydioFormationSimulation:
 
 
 @contextmanager
-def _viewer(plant, key_callback=None):
+def _viewer(plant, key_callback=None, lead_azimuth=None):
+    """Track the follower from the side, or the lead from ``lead_azimuth``."""
     from mujoco import mjtCamera, viewer
 
     with viewer.launch_passive(plant.model, plant.data, key_callback=key_callback) as window:
         with window.lock():
             window.cam.type = mjtCamera.mjCAMERA_TRACKING
-            window.cam.trackbodyid = plant.follower.body_id
-            window.cam.azimuth = 90.
+            window.cam.trackbodyid = (plant.follower if lead_azimuth is None else plant.lead).body_id
+            window.cam.azimuth = 90. if lead_azimuth is None else lead_azimuth
             window.cam.elevation = -25.
             window.cam.distance = 14.
         window.sync()
@@ -262,7 +270,9 @@ def run_formation(*, seconds, view, plot, lead_reference=None, key_callback=None
               flush=True)
     states, thrusts = [np.asarray(simulation.observe())], []
     ticks = count() if seconds is None else range(ceil(seconds / simulation.dt))
-    with _viewer(simulation.plant, key_callback) if view else nullcontext() as window:
+    teleop = lead_reference or getattr(simulation, 'teleop_reference', None)
+    azimuth = getattr(getattr(teleop, '__self__', None), 'camera_azimuth', None)
+    with _viewer(simulation.plant, key_callback, azimuth) if view else nullcontext() as window:
         positions = [states[0][:, :3]] if window is not None else None
         for _ in ticks:
             started = monotonic()

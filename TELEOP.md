@@ -29,7 +29,9 @@ python -m drone_control.nonlinear_skydio --view
 
 Keyboard and PS5 runs open the viewer and stop when it closes. `mpc_skydio --view` flies the notebook path for 22 s with the linear planner. `nonlinear_skydio --view` flies that path with the rigid-body planner.
 
-Keyboard, viewer focused: `W`/`S` ±0.5 m in x, `A`/`D` ±0.5 m in y, `Q`/`E` ±0.25 m in z, `H` holds. PS5: stick up is +x, stick left is +y, `L2` descends, `R2` climbs, Cross holds.
+On macOS, with Input Monitoring allowed for your terminal app (System Settings > Privacy & Security), the keyboard is hold-to-accelerate: arrows or `W`/`A`/`S`/`D` fly, `E` or Right Shift climbs, `Q` or Right Option descends, release brakes, Space brakes at once. It accelerates at 3 m/s² to 3 m/s horizontally (0.75 m/s vertically), the follower's forecast uses the same cap, and the camera sits behind the lead so forward is away from you. Keys are read even when another window has focus.
+
+Without that permission, the keyboard falls back to taps. With the viewer focused: `W`/`S` ±0.5 m in x, `A`/`D` ±0.5 m in y, `Q`/`E` ±0.25 m in z, `H` holds. PS5: stick up is +x, stick left is +y, `L2` descends, `R2` climbs, Cross holds.
 
 ## How a step works
 
@@ -47,7 +49,7 @@ Each predicted step costs tracking error (`Q` on the diagonal), thrust away from
 
 Limits on the plan: each rotor 0–13 N; total thrust inside \(m(g \pm 3)\); altitude 0.25–15 m; roll, pitch, yaw within ±20°, ±20°, ±30°; body rates ±200°/s; L1 speed 4 m/s. Attitude and rate references are 0.
 
-The lead’s position and velocity reference depends on the script. The notebook path uses the prescribed curve over the horizon. Keyboard aims straight at the waypoint, capped at 1.5 m/s horizontally and 0.75 m/s vertically. PS5 holds the stick velocity with those same caps, a ±0.01 deadzone on each left-stick axis, and altitude clipped to the bounds. The follower never receives the lead’s future path or motor commands. It extends its current depth-camera estimate of the lead’s position and velocity in a straight line over its own horizon. In keyboard and PS5 modes, both drones share reference limits of 1.5 m/s horizontally (|vx| + |vy|) and 0.75 m/s vertically (|vz|). The follower applies these limits before extrapolating the lead’s position. The formation gap is 0. `--no-depth` gives the follower the true lead state instead. `--no-lidar` is the same switch.
+The lead’s position and velocity reference depends on the script. The notebook path uses the prescribed curve over the horizon. Keyboard aims straight at the waypoint, capped at 1.5 m/s horizontally and 0.75 m/s vertically. PS5 holds the stick velocity with 1.5 m/s horizontal and 0.75 m/s vertical caps, a ±0.01 deadzone on each left-stick axis, and altitude clipped to the bounds. The follower never receives the lead’s future path or motor commands. It extends its current depth-camera estimate of the lead’s position and velocity in a straight line over its own horizon. In keyboard and PS5 modes, both drones share reference limits of 1.5 m/s horizontally (|vx| + |vy|) and 0.75 m/s vertically (|vz|). The follower applies these limits before extrapolating the lead’s position. The formation gap is 0. `--no-depth` gives the follower the true lead state instead. `--no-lidar` is the same switch.
 
 If a keyboard or PS5 solve fails, that drone is solved again with penalized slack on altitude, attitude, rates, and speed. Rotor limits and the total-thrust limit stay hard. The scripted path has no second solve. A second failure stops the run. The linear solver is OSQP. The nonlinear solver is IPOPT. A failure returns a status instead of dumping the matrix.
 

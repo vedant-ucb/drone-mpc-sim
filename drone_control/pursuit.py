@@ -12,10 +12,11 @@ import numpy as np
 from mpc.evader import DirectEvader, ReactiveEvader
 from mpc.four_thrust import MPCSolveError, reference_for_horizon
 from mpc.game_theoretic import GamePlayer
-from .keyboard_skydio import KEY_HELP, KeyboardLead
+from .held_keys import MAX_SPEED, SPEED_CEILING
+from .keyboard_skydio import KEY_HELP, keyboard_controls
 from .mpc_skydio import (
     FOLLOWER_START, SkydioFormationSimulation, add_depth_option, add_plot_option,
-    follower_reference, run_formation,
+    follower_reference, run_formation, teleop_speed,
 )
 from .position_control import PositionController
 from .ps5_skydio import HELP as PS5_HELP, GamepadLead, PygameDualSense
@@ -101,7 +102,8 @@ class PursuitSimulation(SkydioFormationSimulation):
             return self._planned(1, self.chaser, own, evader_state)
         mpc = self.controllers[1]
         reference = follower_reference(evader_state[:3], evader_state[3:6], mpc.dt, mpc.horizon,
-                                       teleop=self.teleop_reference is not None)
+                                       teleop=self.teleop_reference is not None,
+                                       max_speed=teleop_speed(self.teleop_reference))
         return self._command(1, own, reference, allow_recovery=True)
 
     def step(self, *, lead_reference=None):
@@ -152,6 +154,9 @@ def main(argv=None):
                         help='speed limit of an mpc or game evader, m/s (default %(default)s)')
     parser.add_argument('--pursuer-speed', type=float, default=3.0,
                         help='speed limit of a game pursuer, m/s (default %(default)s)')
+    parser.add_argument('--teleop-speed', type=float, default=MAX_SPEED,
+                        help=f'top speed of a held keyboard key, up to {SPEED_CEILING} m/s '
+                             '(default %(default)s)')
     parser.add_argument('--seconds', type=float,
                         help='simulated duration (default 22 s; teleop runs until the viewer closes)')
     parser.add_argument('--view', action='store_true', help='show both drones and their live trails')
@@ -162,13 +167,14 @@ def main(argv=None):
         value = getattr(args, name)
         if value is not None and (not isfinite(value) or value <= 0):
             parser.error(f'--{name.replace("_", "-")} must be positive and finite')
+    if not 0 < args.teleop_speed <= SPEED_CEILING:
+        parser.error(f'--teleop-speed must be in (0, {SPEED_CEILING}]')
 
     teleop_reference = key_callback = gamepad = None
     view, seconds = args.view, args.seconds
     if args.evader == 'keyboard':
-        controls = KeyboardLead()
-        teleop_reference, key_callback, view = controls.reference, controls.on_key, True
-        print(KEY_HELP, flush=True)
+        teleop_reference, key_callback = keyboard_controls(args.teleop_speed)
+        view = True
     elif args.evader == 'ps5':
         try:
             gamepad = PygameDualSense()

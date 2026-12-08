@@ -8,7 +8,7 @@ import argparse
 from math import isfinite
 
 from mpc.four_thrust_nonlinear import NonlinearFourThrustMPC
-from .keyboard_skydio import KEY_HELP, KeyboardLead
+from .keyboard_skydio import KEY_HELP, keyboard_controls
 from .mpc_skydio import add_depth_option, add_plot_option, run_formation
 from .ps5_skydio import HELP as PS5_HELP, GamepadLead, PygameDualSense
 
@@ -46,12 +46,9 @@ def main(argv=None):
     view = args.view
     seconds = 22. if args.seconds is None else args.seconds
     if args.teleop == 'keyboard':
-        controls = KeyboardLead()
-        lead_reference = controls.reference
-        key_callback = controls.on_key
+        lead_reference, key_callback = keyboard_controls()
         view = True
         seconds = args.seconds
-        print(KEY_HELP, flush=True)
     elif args.teleop == 'ps5':
         try:
             gamepad = PygameDualSense()

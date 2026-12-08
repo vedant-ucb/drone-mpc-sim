@@ -13,7 +13,7 @@ mjpython -m drone_control.pursuit --evader ps5 --pursuer position               
 | `--evader` | What flies it |
 |---|---|
 | `fixed` | Prescribed path, tracked by `mpc/four_thrust.py` |
-| `keyboard`, `ps5` | Teleop |
+| `keyboard`, `ps5` | Teleop (keyboard controls: `TELEOP.md`; `--teleop-speed` sets the top speed) |
 | `mpc` | Kent's `Drone_Evader` cost; pursuer forecast from its observed history |
 | `mpc-reactive` | Kent's `evader_vs_reactive_pursuer` cost; pursuer forecast by an assumed guard/intercept policy |
 | `game` | Game-theoretic MPC |
