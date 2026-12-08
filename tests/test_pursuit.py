@@ -58,10 +58,11 @@ class PursuitTests(unittest.TestCase):
                     self.assertEqual(simulation.solve_failures, [0, 0])
 
     def test_pursuer_does_not_depend_on_the_evader_goal_or_controller(self):
-        for pursuer in ('position', 'mpc', 'game'):
+        # A 'matched' game pursuer is told the evader's weights by design, so it is excluded.
+        for pursuer, belief in (('position', 'matched'), ('mpc', 'matched'), ('game', 'estimated')):
             with self.subTest(pursuer=pursuer):
-                _, towards = self.first_thrusts('mpc', pursuer, goal=(-6., -5., 2.))
-                _, away = self.first_thrusts('game', pursuer, goal=(20., 8., 5.))
+                _, towards = self.first_thrusts('mpc', pursuer, goal=(-6., -5., 2.), pursuer_belief=belief)
+                _, away = self.first_thrusts('game', pursuer, goal=(20., 8., 5.), pursuer_belief=belief)
                 np.testing.assert_allclose(towards, away, atol=1e-8)
 
     def test_evader_does_not_depend_on_the_pursuer_controller(self):
@@ -70,6 +71,27 @@ class PursuitTests(unittest.TestCase):
                 commands = [self.first_thrusts(evader, p)[0] for p in ('position', 'mpc', 'game')]
                 np.testing.assert_allclose(commands[0], commands[1], atol=1e-8)
                 np.testing.assert_allclose(commands[0], commands[2], atol=1e-8)
+
+    def test_opaque_beliefs_ignore_the_real_model_of_the_other_drone(self):
+        for belief in ('mismatched', 'estimated'):
+            with self.subTest(belief=belief):
+                one = self.first_thrusts('mpc', 'game', evader_speed=2., pursuer_belief=belief)[1]
+                two = self.first_thrusts('game', 'game', evader_speed=3.5, pursuer_belief=belief)[1]
+                np.testing.assert_allclose(one, two, atol=1e-8)
+                one = self.first_thrusts('game', 'position', pursuer_speed=3., evader_belief=belief)[0]
+                two = self.first_thrusts('game', 'game', pursuer_speed=1.2, evader_belief=belief)[0]
+                np.testing.assert_allclose(one, two, atol=1e-8)
+
+    def test_estimator_weighs_hypotheses_from_observed_motion(self):
+        from drone_control.pursuit import PursuitSimulation
+
+        simulation = PursuitSimulation('fixed', 'game', pursuer_belief='estimated', depth=False)
+        for _ in range(12):
+            simulation.step()
+        chaser = simulation.chaser
+        self.assertAlmostEqual(chaser.probabilities.sum(), 1.)
+        self.assertGreater(np.ptp(chaser.probabilities), 0.01)
+        self.assertGreater(chaser.speed_estimate, chaser.SPEED_FLOOR)
 
     def test_pursuer_never_reads_the_scripted_path(self):
         from drone_control.pursuit import PursuitSimulation

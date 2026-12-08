@@ -68,6 +68,7 @@ class ThrustPlanner:
         self._other = problem.parameter(3, n + 1)
         self._goal = problem.parameter(3)
         self._previous = problem.parameter(4)
+        self._speed = problem.parameter()
 
         hover = ca.DM(self.hover)
         scale = float(self.hover.mean())
@@ -87,7 +88,7 @@ class ThrustPlanner:
             problem.subject_to(nxt[2] <= ALTITUDE_BOUNDS[1] + slack[0, i])
             problem.subject_to(nxt[6:12] <= limits + slack[1, i])
             problem.subject_to(nxt[6:12] >= -limits - slack[1, i])
-            problem.subject_to(ca.sumsqr(nxt[3:6]) <= self.v_max**2 + slack[2, i])
+            problem.subject_to(ca.sumsqr(nxt[3:6]) <= self._speed**2 + slack[2, i])
 
             before = (self._previous - hover) / scale if i == 0 else u[:, i - 1]
             cost += w.effort * ca.sumsqr(u[:, i]) + w.rate * ca.sumsqr(u[:, i] - before)
@@ -128,6 +129,7 @@ class ThrustPlanner:
         problem.set_value(self._other, other_positions)
         problem.set_value(self._goal, goal)
         problem.set_value(self._previous, previous_thrust)
+        problem.set_value(self._speed, self.v_max)
 
         if self._guess is None:
             guess_x = np.repeat(state[:, None], self.horizon + 1, axis=1)

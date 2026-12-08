@@ -9,9 +9,10 @@ from math import isfinite
 
 import numpy as np
 
-from mpc.evader import DirectEvader, ReactiveEvader
+from mpc.beliefs import BELIEFS, make_game_player
+from mpc.evader import DIRECT_WEIGHTS, REACTIVE_WEIGHTS, DirectEvader, ReactiveEvader
 from mpc.four_thrust import MPCSolveError, reference_for_horizon
-from mpc.game_theoretic import GamePlayer
+from mpc.game_theoretic import EVADER_WEIGHTS, PURSUER_WEIGHTS
 from .held_keys import MAX_SPEED, SPEED_CEILING
 from .keyboard_skydio import KEY_HELP, keyboard_controls
 from .mpc_skydio import (
@@ -40,7 +41,8 @@ class PursuitSimulation(SkydioFormationSimulation):
     """The formation world with a selectable controller on each drone."""
 
     def __init__(self, evader='fixed', pursuer='mpc', *, goal=DEFAULT_GOAL, evader_speed=2.0,
-                 pursuer_speed=3.0, teleop_reference=None, depth=True, depth_seed=None):
+                 pursuer_speed=3.0, teleop_reference=None, depth=True, depth_seed=None,
+                 evader_belief='matched', pursuer_belief='matched'):
         if evader not in EVADER_MODES or pursuer not in PURSUER_MODES:
             raise ValueError(f'evader is one of {EVADER_MODES}, pursuer one of {PURSUER_MODES}')
         teleop = evader in ('keyboard', 'ps5')
@@ -57,13 +59,18 @@ class PursuitSimulation(SkydioFormationSimulation):
             kind = DirectEvader if evader == 'mpc' else ReactiveEvader
             self.evader = kind(lead, goal, v_max=evader_speed, dt=self.dt)
         elif evader == 'game':
-            self.evader = GamePlayer('evader', lead, follower, v_max=evader_speed,
-                                     opponent_v_max=pursuer_speed, goal=goal, dt=self.dt)
+            self.evader = make_game_player(
+                evader_belief, 'evader', lead, follower, v_max=evader_speed, goal=goal,
+                dt=self.dt, true_weights=PURSUER_WEIGHTS, true_v_max=pursuer_speed)
         if pursuer == 'position':
             self.chaser = PositionController(**follower, dt=self.dt)
         elif pursuer == 'game':
-            self.chaser = GamePlayer('pursuer', follower, lead, v_max=pursuer_speed,
-                                     opponent_v_max=evader_speed, dt=self.dt)
+            # What "matched" means: the cost and speed limit the evader really flies with.
+            weights = {'mpc': DIRECT_WEIGHTS, 'mpc-reactive': REACTIVE_WEIGHTS}.get(evader, EVADER_WEIGHTS)
+            speed = teleop_speed(teleop_reference) if teleop else evader_speed
+            self.chaser = make_game_player(
+                pursuer_belief, 'pursuer', follower, lead, v_max=pursuer_speed,
+                dt=self.dt, true_weights=weights, true_v_max=speed)
 
         self.capture_time = self.goal_time = None
         self.solve_failures = [0, 0]
@@ -148,6 +155,9 @@ def main(argv=None):
                                      epilog=f'Keyboard: {KEY_HELP} PS5: {PS5_HELP}')
     parser.add_argument('--evader', choices=EVADER_MODES, default='fixed')
     parser.add_argument('--pursuer', choices=PURSUER_MODES, default='mpc')
+    for side in ('evader', 'pursuer'):
+        parser.add_argument(f'--{side}-belief', choices=BELIEFS, default='matched',
+                            help=f'what a game {side} knows about the other drone (default %(default)s)')
     parser.add_argument('--goal', nargs=3, type=float, default=DEFAULT_GOAL, metavar=('X', 'Y', 'Z'),
                         help='evader goal for mpc, mpc-reactive and game (default %(default)s)')
     parser.add_argument('--evader-speed', type=float, default=2.0,
@@ -189,7 +199,8 @@ def main(argv=None):
         simulation = PursuitSimulation(
             args.evader, args.pursuer, goal=args.goal, evader_speed=args.evader_speed,
             pursuer_speed=args.pursuer_speed, teleop_reference=teleop_reference,
-            depth=not args.no_depth, depth_seed=args.depth_seed)
+            depth=not args.no_depth, depth_seed=args.depth_seed,
+            evader_belief=args.evader_belief, pursuer_belief=args.pursuer_belief)
         print(f'Evader starts where the scripted path does; pursuer at {FOLLOWER_START.tolist()}.',
               flush=True)
         run_formation(seconds=seconds, view=view, plot=args.plot, key_callback=key_callback,

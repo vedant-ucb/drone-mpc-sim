@@ -26,9 +26,21 @@ mjpython -m drone_control.pursuit --evader ps5 --pursuer position               
 
 `--goal X Y Z` sets the goal of the `mpc`, `mpc-reactive` and `game` evaders (default `-6 -5 2`, behind the pursuer's start). Those runs end at capture (0.4 m) or goal. `--evader-speed` (2 m/s) applies to the same three; `--pursuer-speed` (3 m/s) applies to the `game` pursuer. The `mpc` pursuer keeps its own 4 m/s L1 limit, so it is faster than the `game` pursuer.
 
+## What a game drone knows about the other
+
+`--pursuer-belief` and `--evader-belief` apply to `game` drones (code: `mpc/beliefs.py`).
+
+| Value | Assumption about the other drone |
+|---|---|
+| `matched` (default) | Its real cost weights and speed limit (for opponents with no such cost, the standard game opponent) |
+| `mismatched` | A fixed wrong guess, independent of the real values |
+| `estimated` | Nothing: hypotheses are weighted by how well each predicted the observed motion |
+
+`python -m experiments.model_mismatch` compares them over 20 encounters and writes figures to `results/model_mismatch/`.
+
 ## The two rules
 
-**No knowledge of the other drone's future.** Every controller gets the other drone's present state only, and keeps its own history. No plan, goal or motor command passes between the drones. The pursuer's view of the evader's position carries the depth-camera noise (`--no-depth` removes it); the evader sees the pursuer's true state.
+**No knowledge of the other drone's future.** Every controller gets the other drone's present state only, and keeps its own history. No plan, goal or motor command passes between the drones. A `matched` game drone is additionally told the other's weights and speed limit. The pursuer's view of the evader's position carries the depth-camera noise (`--no-depth` removes it); the evader sees the pursuer's true state.
 
 **Four-thrust model.** Every controller commands four rotor thrusts and predicts with the 12-state hover model of `mpc/four_thrust.py`.
 
@@ -45,7 +57,7 @@ One run each, default scenario, `--depth-seed 0`. "Caught" is the time of captur
 
 | Evader \ Pursuer | `position` | `mpc` | `game` |
 |---|---|---|---|
-| `mpc` | goal 8.2 s | caught 3.3 s | caught 4.7 s |
+| `mpc` | goal 8.2 s | caught 3.3 s | caught 4.8 s |
 | `mpc-reactive` | neither in 22 s | neither in 22 s | neither in 22 s |
 | `game` | goal 8.3 s | caught 2.6 s | caught 2.5 s |
 
