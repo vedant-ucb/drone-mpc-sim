@@ -28,9 +28,12 @@ Levels of reasoning (``level``):
      it waits in front of the evader; the real evader expects to be charged and
      backs off, and the pursuer never closes in (mpc/yedil/README.md).
 
-A candidate is ``Candidate(weights, goal)``. ``goal`` is the opponent's goal as
-the player believes it: ``None`` (no goal, e.g. a pursuer), ``'heading'``
-(guessed from the opponent's velocity, GamePlayer's rule) or a fixed point.
+A candidate is ``Candidate(weights, goal, name, v_max)``. ``goal`` is the
+opponent's goal as the player believes it: ``None`` (no goal, e.g. a pursuer),
+``'heading'`` (guessed from the opponent's velocity, GamePlayer's rule) or a fixed
+point. ``v_max`` is the opponent's speed limit as the player believes it; ``None``
+uses the ``opponent_v_max`` given to the player. ``with_speeds`` crosses a list of
+candidates with several speeds, so the speed limit is learned online too.
 """
 from dataclasses import dataclass, replace
 
@@ -46,6 +49,13 @@ class Candidate:
     weights: Weights
     goal: object = None  # None, 'heading' or an (x, y, z) point
     name: str = ''
+    v_max: float = None  # the opponent's speed limit; None: the player's opponent_v_max
+
+
+def with_speeds(candidates, speeds):
+    """Every candidate at every speed limit in ``speeds`` (m/s)."""
+    return [replace(c, v_max=float(s), name=f'{c.name}, {s:g} m/s'.lstrip(', '))
+            for c in candidates for s in speeds]
 
 
 def evader_candidates():
@@ -101,7 +111,11 @@ class EstimatingGamePlayer:
             raise ValueError('At least one candidate opponent model is needed')
         self.candidates = list(candidates)
         self.planner = ThrustPlanner(weights, **own_parameters, v_max=v_max, dt=dt, horizon=horizon)
-        self.models = [ThrustPlanner(c.weights, **opponent_parameters, v_max=opponent_v_max,
+        for c in self.candidates:
+            if c.v_max is not None and not c.v_max > 0:
+                raise ValueError('A candidate speed limit must be positive')
+        self.models = [ThrustPlanner(c.weights, **opponent_parameters,
+                                     v_max=opponent_v_max if c.v_max is None else c.v_max,
                                      dt=dt, horizon=horizon) for c in self.candidates]
         self.lag, self.decay, self.dt, self.level = lag, decay, dt, level
         # Level 2: this player as the opponent imagines it (the role's default weights).

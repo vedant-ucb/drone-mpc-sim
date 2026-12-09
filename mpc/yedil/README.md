@@ -137,3 +137,35 @@ The same idea was tested more extensively on a separate 12-state SLSQP implement
 (900 games: pursuer, evader and both estimating, vs an oracle, level 1): there the
 estimator matched the oracle when one side estimated and cost about 5% of captures (2%
 of target denials) when both did.
+
+## Speed study: learning the opponent's speed and weights (`speed_study.py`)
+
+The study above gave every player the opponent's **true speed limit**. `speed_study.py`
+drops that: each candidate model is now a set of weights *and* a speed limit
+(1, 2, 3 or 4 m/s, see `with_speeds` in `mpc/estimating_game.py`), scored the same way.
+It runs on the current planner (after Kent's linear keep-out slack penalty, 95361c2), so
+its "known" rows replace the corresponding numbers above. 280 games, sides A and B,
+results in `out_speed_study.csv`:
+
+    python -m mpc.yedil.speed_study --workers 12   # ~1.5 h
+    python -m mpc.yedil.speed_study --report
+
+Captured / reached / timeout out of 32 games per row (4 opponents x 4 goals x 2 seeds):
+
+| Model of the opponent              | Pursuer tested (A) | Evader tested (B, 24 games) |
+|------------------------------------|--------------------|-----------------------------|
+| true speed, nominal weights        | 18 / 1 / 13        | 13 / 3 / 8                  |
+| same, level 2                      | 22 / 2 / 8         | 11 / 9 / 4                  |
+| too-slow speed (1 / 1.5 m/s)       | 5 / 0 / 27         | 9 / 3 / 12                  |
+| speed and weights learned online   | 23 / 1 / 8         | 8 / 1 / 15                  |
+| same, level 2                      | 20 / 0 / 12        | 6 / 9 / 9                   |
+
+- **Learning online is as good as being told the speed** (pursuer 23 vs 18 captures,
+  within noise), and far better than a wrong belief (5).
+- **The speed is found reliably:** the true speed is picked 84-87% of steps by the
+  pursuer (mean belief 1.91-1.95 m/s, true 2) and 73-74% by the evader (3.13-3.24 m/s,
+  true 3). The exact weights are picked only ~20% of the time, as before.
+- **Speed matters much more to the pursuer than to the evader:** a too-slow belief
+  costs the pursuer 13 captures but barely changes the evader's outcomes, and learning
+  adds nothing for the evader (level 2: 9 goals either way).
+- Caveat: 8 games per cell; differences of about 4 games per row are within noise.

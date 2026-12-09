@@ -122,6 +122,24 @@ class EstimatingGamePlayerTests(unittest.TestCase):
             EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2., candidates=[])
         with self.assertRaises(ValueError):
             EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2., level=3)
+        from mpc.estimating_game import Candidate
+        from mpc.game_theoretic import EVADER_WEIGHTS
+        with self.assertRaises(ValueError):
+            EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2.,
+                                 candidates=[Candidate(EVADER_WEIGHTS, 'heading', v_max=0.)])
+
+    def test_candidate_speeds_set_the_opponent_models(self):
+        from mpc.estimating_game import EstimatingGamePlayer, evader_candidates, with_speeds
+
+        lead, follower, *_ = parameters()
+        base = evader_candidates()[:2]
+        cands = with_speeds(base, (1., 3.))
+        self.assertEqual(len(cands), 4)
+        self.assertEqual([c.v_max for c in cands], [1., 3., 1., 3.])
+        self.assertEqual([c.weights for c in cands], [base[0].weights] * 2 + [base[1].weights] * 2)
+        player = EstimatingGamePlayer('pursuer', follower, lead, v_max=3., opponent_v_max=2.,
+                                      candidates=cands + base[:1])
+        self.assertEqual([m.v_max for m in player.models], [1., 3., 1., 3., 2.])
 
 
 if __name__ == '__main__':
